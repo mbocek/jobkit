@@ -76,10 +76,10 @@ func zone(name string) *time.Location {
 	return loc
 }
 
-// NextCalendarRun is the first occurrence of a daily or monthly schedule after anchor. An occurrence
+// nextCalendarRun is the first occurrence of a daily or monthly schedule after anchor. An occurrence
 // on the same day (daily) or month (monthly) as lastFired is skipped: moving the time later after
 // today's run must not run the job twice today. A zero lastFired skips nothing.
-func NextCalendarRun(s Schedule, anchor, lastFired time.Time) time.Time {
+func nextCalendarRun(s Schedule, anchor, lastFired time.Time) time.Time {
 	loc := zone(s.Zone)
 	a := anchor.In(loc)
 	switch s.Type {
@@ -145,8 +145,8 @@ func (r *Recorder) EveryFor(key Key, def time.Duration) time.Duration {
 	return def
 }
 
-// WaitForInterval returns once the job's interval since `since` has passed, false when ctx ends.
-func (r *Recorder) WaitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
+// waitForInterval returns once the job's interval since `since` has passed, false when ctx ends.
+func (r *Recorder) waitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
 	c := r.clockOrSystem()
 	for {
 		due := since.Add(r.EveryFor(key, def))
@@ -160,15 +160,15 @@ func (r *Recorder) WaitForInterval(ctx context.Context, key Key, def time.Durati
 	}
 }
 
-// WaitForCalendarRun returns the occurrence it woke for, false when ctx ends. Callers keep that
+// waitForCalendarRun returns the occurrence it woke for, false when ctx ends. Callers keep that
 // occurrence as lastFired and derive what the run covers from it, not from the wall clock: a wake
 // delayed past midnight still belongs to the day before. Only an occurrence that falls while it
 // waits fires; an earlier time set mid-wait is not caught up.
-func (r *Recorder) WaitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
+func (r *Recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
 	c := r.clockOrSystem()
 	anchor := c.Now()
 	for {
-		next := NextCalendarRun(r.ScheduleFor(key, def), anchor, lastFired)
+		next := nextCalendarRun(r.ScheduleFor(key, def), anchor, lastFired)
 		now := c.Now()
 		if !next.After(now) {
 			return next, true
@@ -181,9 +181,9 @@ func (r *Recorder) WaitForCalendarRun(ctx context.Context, key Key, def Schedule
 	}
 }
 
-// LastRunAt seeds a calendar job's lastFired when it takes over, so the same-day guard survives a
+// lastRunAt seeds a calendar job's lastFired when it takes over, so the same-day guard survives a
 // restart or a leadership handover. Zero when the job never ran or the read failed.
-func (r *Recorder) LastRunAt(ctx context.Context, key Key) time.Time {
+func (r *Recorder) lastRunAt(ctx context.Context, key Key) time.Time {
 	if r == nil {
 		return time.Time{}
 	}

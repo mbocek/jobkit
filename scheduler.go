@@ -144,7 +144,7 @@ func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, c Clock, 
 	if sj.job.Poll > 0 {
 		return waitUntil(ctx, c, since.Add(sj.job.Poll))
 	}
-	return s.rec.WaitForInterval(ctx, key, time.Duration(sj.def.Schedule.EverySeconds)*time.Second, since)
+	return s.rec.waitForInterval(ctx, key, time.Duration(sj.def.Schedule.EverySeconds)*time.Second, since)
 }
 
 func waitUntil(ctx context.Context, c Clock, due time.Time) bool {
@@ -162,12 +162,12 @@ func waitUntil(ctx context.Context, c Clock, due time.Time) bool {
 func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob) {
 	key := sj.job.Key
 	c := s.rec.clockOrSystem()
-	lastFired := s.rec.LastRunAt(ctx, key)
+	lastFired := s.rec.lastRunAt(ctx, key)
 	for {
 		s.rec.Beat(ctx, key, nil)
-		next := NextCalendarRun(s.rec.ScheduleFor(key, sj.def.Schedule), c.Now(), lastFired)
+		next := nextCalendarRun(s.rec.ScheduleFor(key, sj.def.Schedule), c.Now(), lastFired)
 		s.log.Info("scheduled next job run", "job", string(key), "next_run_at", next)
-		fired, ok := s.rec.WaitForCalendarRun(ctx, key, sj.def.Schedule, lastFired)
+		fired, ok := s.rec.waitForCalendarRun(ctx, key, sj.def.Schedule, lastFired)
 		if !ok {
 			return
 		}
@@ -194,8 +194,8 @@ func (s *Scheduler) record(ctx context.Context, sj scheduledJob, started time.Ti
 	case out.Skipped && out.Err == nil:
 		s.rec.Beat(ctx, key, nil)
 	case out.Items != nil:
-		s.rec.RecordRunItems(ctx, key, started, *out.Items, out.Err)
+		s.rec.recordRunItems(ctx, key, started, *out.Items, out.Err)
 	default:
-		s.rec.RecordRun(ctx, key, started, out.Err)
+		s.rec.recordRun(ctx, key, started, out.Err)
 	}
 }

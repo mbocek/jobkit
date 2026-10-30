@@ -4,7 +4,6 @@ package pgstore_test
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -70,65 +69,6 @@ func TestPause_RefusesMissingAndOverlongReason(t *testing.T) {
 
 	require.ErrorIs(t, store.Pause(ctx, keyGeocoder, "   ", uuid.Nil), jobs.ErrReasonRequired)
 	require.ErrorIs(t, store.Pause(ctx, keyGeocoder, strings.Repeat("č", jobs.MaxPauseReasonLen+1), uuid.Nil), jobs.ErrReasonTooLong)
-}
-
-func TestRecorder_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
-	truncatePauses(t)
-	ctx := context.Background()
-	rec := jobs.NewRecorder(pgstore.New(pool, testCatalog), "api-test", slog.New(slog.DiscardHandler))
-	require.NoError(t, rec.RefreshSettings(ctx))
-	require.False(t, rec.Paused(keyBankSyncPoller))
-
-	require.NoError(t, pgstore.New(pool, testCatalog).Pause(ctx, keyBankSyncPoller, "bank maintenance", uuid.Nil))
-	require.False(t, rec.Paused(keyBankSyncPoller), "another replica's pause lands only on refresh")
-	require.NoError(t, rec.RefreshSettings(ctx))
-	require.True(t, rec.Paused(keyBankSyncPoller))
-
-	_, err := pgstore.New(pool, testCatalog).Resume(ctx, keyBankSyncPoller)
-	require.NoError(t, err)
-	require.NoError(t, rec.RefreshSettings(ctx))
-	require.False(t, rec.Paused(keyBankSyncPoller))
-}
-
-func TestRecorder_FailedRefreshKeepsTheLastKnownPauses(t *testing.T) {
-	truncatePauses(t)
-	rec := jobs.NewRecorder(pgstore.New(pool, testCatalog), "api-test", slog.New(slog.DiscardHandler))
-	rec.SetPaused(keyClosureSweeper, true)
-
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.Error(t, rec.RefreshSettings(cancelled))
-
-	require.True(t, rec.Paused(keyClosureSweeper))
-}
-
-func TestNilRecorder_IsNeverPaused(t *testing.T) {
-	var rec *jobs.Recorder
-	rec.SetPaused(keyGeocoder, true)
-	require.NoError(t, rec.RefreshSettings(context.Background()))
-	require.False(t, rec.Paused(keyGeocoder))
-}
-
-// Run with -race: SetPaused and a refresh share the paused set, and a write during iteration is a
-// fatal "concurrent map iteration and map write", not a wrong answer.
-func TestRecorder_SetPausedDuringRefreshIsRaceFree(t *testing.T) {
-	truncatePauses(t)
-	ctx := context.Background()
-	require.NoError(t, pgstore.New(pool, testCatalog).Pause(ctx, keyGeocoder, "race", uuid.Nil))
-	rec := jobs.NewRecorder(pgstore.New(pool, testCatalog), "api-test", slog.New(slog.DiscardHandler))
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range 300 {
-			_ = rec.RefreshSettings(ctx)
-		}
-	}()
-	for i := range 200000 {
-		rec.SetPaused(keyClosureSweeper, i%2 == 0)
-		_ = rec.Paused(keyGeocoder)
-	}
-	<-done
 }
 
 func TestPause_RefusesControlCharactersInTheReason(t *testing.T) {

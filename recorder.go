@@ -87,15 +87,15 @@ func (r *Recorder) Beat(ctx context.Context, key Key, err error) {
 	r.rememberBeat(key, now, failed)
 }
 
-func (r *Recorder) RecordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
-	r.recordRun(ctx, key, startedAt, nil, err)
+func (r *Recorder) recordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
+	r.writeRun(ctx, key, startedAt, nil, err)
 }
 
-func (r *Recorder) RecordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
-	r.recordRun(ctx, key, startedAt, &items, err)
+func (r *Recorder) recordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
+	r.writeRun(ctx, key, startedAt, &items, err)
 }
 
-func (r *Recorder) recordRun(ctx context.Context, key Key, startedAt time.Time, items *int, err error) {
+func (r *Recorder) writeRun(ctx context.Context, key Key, startedAt time.Time, items *int, err error) {
 	if r == nil {
 		return
 	}

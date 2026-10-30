@@ -63,9 +63,9 @@ func (r *Recorder) SetSchedule(key Key, s *Schedule) {
 	r.settingsVersion++
 }
 
-// RefreshSettings keeps the last known pauses and schedules when the read fails: an unreachable
+// refreshSettings keeps the last known pauses and schedules when the read fails: an unreachable
 // database must not resume every paused job.
-func (r *Recorder) RefreshSettings(ctx context.Context) error {
+func (r *Recorder) refreshSettings(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
@@ -105,7 +105,7 @@ func (r *Recorder) LoadSettingsAtStartup(ctx context.Context) {
 	}
 	var err error
 	for range startupRefreshTries {
-		if err = r.RefreshSettings(ctx); err == nil {
+		if err = r.refreshSettings(ctx); err == nil {
 			return
 		}
 		select {
@@ -128,7 +128,7 @@ func (r *Recorder) RunSettingsRefresh(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := r.RefreshSettings(ctx); err != nil && ctx.Err() == nil {
+			if err := r.refreshSettings(ctx); err != nil && ctx.Err() == nil {
 				r.log.Warn("failed to refresh job pauses and schedules", "error", err)
 			}
 		}
