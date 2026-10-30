@@ -2,8 +2,9 @@ package jobs
 
 import "context"
 
-// LeaderProvider runs fn whenever this replica leads key. The Postgres provider keeps contending
-// until ctx ends; the provider for a single process runs fn once and returns with it.
+// LeaderProvider runs fn whenever this replica leads key, never on two replicas at once, and keeps
+// contending until ctx ends. fn's context ends when the leadership does; leadertest.Run is the
+// contract a provider for a fleet must pass.
 type LeaderProvider interface {
 	Run(ctx context.Context, key Key, fn func(ctx context.Context))
 }

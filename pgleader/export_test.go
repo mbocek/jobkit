@@ -15,3 +15,7 @@ var (
 	WithWindDownBudget = withWindDownBudget
 	WithHooks          = withHooks
 )
+
+func NewWithOptions(cfg Config, opts ...Option) *Provider {
+	return &Provider{cfg: cfg, opts: opts}
+}

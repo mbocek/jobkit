@@ -3,7 +3,6 @@ package jobs
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -136,9 +135,7 @@ func truncateError(err error) string {
 	if err == nil {
 		return ""
 	}
-	// Postgres TEXT rejects invalid UTF-8 and NUL.
-	s := strings.ToValidUTF8(err.Error(), "\uFFFD")
-	s = strings.ReplaceAll(s, "\x00", "")
+	s := err.Error()
 	if len(s) <= maxErrorLen {
 		return s
 	}

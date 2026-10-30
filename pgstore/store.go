@@ -62,10 +62,16 @@ func (s *Store) upsertStatus(ctx context.Context, db statusExecer, key jobs.Key,
 }
 
 func (s *Store) WriteBeat(ctx context.Context, b jobs.Beat) error {
-	return s.upsertStatus(ctx, s.pool, b.Job, b.At, b.Host, b.Failed, b.Error)
+	return s.upsertStatus(ctx, s.pool, b.Job, b.At, b.Host, b.Failed, storableText(b.Error))
+}
+
+// storableText drops what a TEXT column refuses: invalid UTF-8 and NUL.
+func storableText(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
 func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Duration) error {
+	run.Error = storableText(run.Error)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err

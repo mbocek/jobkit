@@ -4,8 +4,9 @@ Background jobs for a Go service that runs on several replicas: one loop per job
 where a job must run once per fleet, an admin's pause and schedule override, and a record of every
 heartbeat and run for an overview page.
 
-The core (`jobs`) depends on nothing but the standard library and `github.com/google/uuid`. It has
-two extension points, `Store` and `LeaderProvider`, with Postgres implementations beside it.
+The core (`jobs`) depends on nothing but the standard library and `github.com/google/uuid`, and
+knows no database. It has two extension points, `Store` and `LeaderProvider`, each with a contract
+test an implementation runs against; the Postgres implementations beside it pass both.
 
 | Package | What it is |
 |---------|------------|
@@ -14,6 +15,7 @@ two extension points, `Store` and `LeaderProvider`, with Postgres implementation
 | `jobs/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
 | `jobs/memstore` | `Store` in memory, for tests and a single process |
 | `jobs/storetest` | The contract every `Store` must pass: `storetest.Run(t, newStore)` |
+| `jobs/leadertest` | The contract every `LeaderProvider` for a fleet must pass: `leadertest.Run(t, newProvider)` |
 
 ## Use
 
@@ -144,7 +146,14 @@ one step. `memstore` is the shortest complete implementation.
 **Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
 context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`
 must return soon after its context ends, because the next leader may start as soon as the lease
-is free.
+is free. Run the contract against it, with timings fast enough to hand over within
+`leadertest.FailoverWithin`:
+
+```go
+func TestContract(t *testing.T) {
+	leadertest.Run(t, func(t *testing.T) jobs.LeaderProvider { return newProviderOnSharedBackend() })
+}
+```
 
 `pgleader` is that provider on Postgres. A lease row is keyed by the job's name, so renaming a
 leader-elected job on a running fleet lets the old and the new release lead it at once.

@@ -15,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"edumeal-api/pkg/jobs"
 	"edumeal-api/pkg/jobs/internal/pgtest"
+	"edumeal-api/pkg/jobs/leadertest"
 	"edumeal-api/pkg/jobs/pgleader"
 	"edumeal-api/pkg/jobs/pgstore"
 )
@@ -78,67 +80,14 @@ func leaseHolder(t *testing.T, name string) (uuid.UUID, bool) {
 	return holder, true
 }
 
-// Two electors on the same lock object must never run fn concurrently.
-func TestElector_SingleLeaderAtATime(t *testing.T) {
-	ctx := t.Context()
-
-	var running, maxConcurrent int32
-	fn := func(c context.Context) {
-		n := atomic.AddInt32(&running, 1)
-		for {
-			m := atomic.LoadInt32(&maxConcurrent)
-			if n <= m || atomic.CompareAndSwapInt32(&maxConcurrent, m, n) {
-				break
-			}
-		}
-		<-c.Done()
-		atomic.AddInt32(&running, -1)
-	}
-
-	const obj = "lease-90"
-	go fastElector(obj).Run(ctx, fn)
-	go fastElector(obj).Run(ctx, fn)
-
-	// Give both a chance to race for the lock.
-	time.Sleep(time.Second)
-
-	require.Equal(t, int32(1), atomic.LoadInt32(&running), "exactly one node should be running fn")
-	require.Equal(t, int32(1), atomic.LoadInt32(&maxConcurrent), "fn must never run on two nodes at once")
-}
-
-// When the current leader stops, a standby must take over.
-func TestElector_FailoverToStandby(t *testing.T) {
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel1()
-	defer cancel2()
-
-	var active atomic.Int32 // id of the node currently running fn (0 = none yet)
-	mk := func(id int32) func(context.Context) {
-		return func(c context.Context) {
-			active.Store(id)
-			<-c.Done()
-		}
-	}
-
-	const obj = "lease-91"
-	go fastElector(obj).Run(ctx1, mk(1))
-	go fastElector(obj).Run(ctx2, mk(2))
-
-	require.Eventually(t, func() bool { return active.Load() != 0 },
-		3*time.Second, 50*time.Millisecond, "a leader should become active")
-
-	first := active.Load()
-	if first == 1 {
-		cancel1()
-	} else {
-		cancel2()
-	}
-
-	require.Eventually(t, func() bool {
-		a := active.Load()
-		return a != 0 && a != first
-	}, 3*time.Second, 100*time.Millisecond, "standby should take over after the leader stops")
+func TestProviderContract(t *testing.T) {
+	leadertest.Run(t, func(*testing.T) jobs.LeaderProvider {
+		return pgleader.NewWithOptions(pgleader.Config{Pool: pool, Log: slog.New(slog.DiscardHandler)},
+			pgleader.WithRetry(150*time.Millisecond),
+			pgleader.WithRenewInterval(150*time.Millisecond),
+			pgleader.WithLeaseTTL(time.Second),
+			pgleader.WithWindDownBudget(300*time.Millisecond))
+	})
 }
 
 // A leader whose lease another holder took must stop running fn, and once that lease expires a

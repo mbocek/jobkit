@@ -23,7 +23,8 @@ type Hooks struct {
 }
 
 type Provider struct {
-	cfg Config
+	cfg  Config
+	opts []option
 }
 
 func New(cfg Config) *Provider {
@@ -31,7 +32,7 @@ func New(cfg Config) *Provider {
 }
 
 func (p *Provider) Run(ctx context.Context, key jobs.Key, fn func(ctx context.Context)) {
-	var opts []option
+	opts := p.opts
 	if p.cfg.Hooks != nil {
 		opts = append(opts, withHooks(p.cfg.Hooks(key)))
 	}

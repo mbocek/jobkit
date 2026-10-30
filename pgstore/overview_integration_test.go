@@ -55,3 +55,18 @@ func TestOverview_ReadsLeaderLeasesByJobName(t *testing.T) {
 	require.True(t, ok)
 	require.WithinDuration(t, time.Now().Add(30*time.Second), lease.ExpiresAt, 5*time.Second)
 }
+
+func TestWrite_ErrorTextKeepsWhatATextColumnCanHold(t *testing.T) {
+	truncateJobs(t)
+	ctx := context.Background()
+	store := pgstore.New(pool, "")
+	garbled := "smtp\x00 said \xff no"
+
+	require.NoError(t, store.WriteBeat(ctx, jobs.Beat{Job: keyGeocoder, At: time.Now(), Host: "h", Failed: true, Error: garbled}))
+	require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: keyEmailAuditCleanup, StartedAt: time.Now(), FinishedAt: time.Now(),
+		Status: jobs.RunFailed, Error: garbled, Host: "h"}, time.Hour))
+
+	ov := overview(t)
+	require.Equal(t, "smtp said � no", ov.Statuses[keyGeocoder].LastError)
+	require.Equal(t, "smtp said � no", ov.Runs[keyEmailAuditCleanup][0].Error)
+}
