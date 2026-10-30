@@ -63,7 +63,7 @@ A `Definition` is the job as the application knows it, whether or not this proce
 ```go
 jobs.Job{
 	Key:        "report_send",
-	Run:        func(ctx context.Context, at time.Time) jobs.Outcome { ... },
+	Run:        func(ctx context.Context, cycle jobs.Cycle) jobs.Outcome { ... },
 	RunAtStart: false,            // an interval job: run at once in every leadership term
 	Poll:       time.Minute,      // a fixed loop period the admin's interval does not move
 	OnStart:    nil,              // runs at the start of every leadership term
@@ -72,9 +72,11 @@ jobs.Job{
 }
 ```
 
-- `at` is the calendar occurrence a daily or monthly run is for, zero otherwise. Derive the day the
-  run covers from it, not from the wall clock: a wake delayed past midnight still belongs to the
-  day before.
+- `cycle.At` is the calendar occurrence a daily or monthly run is for, zero otherwise. Derive the
+  day the run covers from it, not from the wall clock: a wake delayed past midnight still belongs
+  to the day before.
+- `cycle.Schedule` is the schedule in force, the admin's override included. A polled job decides
+  from it what is due.
 - `Outcome{Err, Items, Skipped}`. `Skipped` means a `KindRun` job found nothing due and is recorded
   as a heartbeat. A run that ends because `ctx` ended is recorded as interrupted, not failed.
 - A calendar job runs at most once per day (month), across restarts and leadership handovers too:
@@ -95,7 +97,7 @@ scheduler.Register(jobs.Job{Key: "outbox", Loop: func(ctx context.Context) {
 }})
 ```
 
-`Paused`, `EveryFor` and `ScheduleFor` answer from memory, so they are cheap enough to ask every
+`Paused` and `EveryFor` answer from memory, so they are cheap enough to ask every
 cycle. A nil `*Recorder` records nothing and is never paused, which is what a unit test passes.
 
 ## Admin

@@ -113,3 +113,7 @@ func (r *Recorder) SetPaused(key Key, paused bool) {
 func (r *Recorder) SetSchedule(key Key, s *Schedule) {
 	r.setSchedule(key, s)
 }
+
+func (r *Recorder) ScheduleFor(key Key, def Schedule) Schedule {
+	return r.scheduleFor(key, def)
+}

@@ -14,10 +14,15 @@ type Outcome struct {
 	Skipped bool
 }
 
+// Cycle is what one run is for.
+type Cycle struct {
+	At       time.Time // the calendar occurrence; zero for an interval or polled job
+	Schedule Schedule  // in force for this cycle: the admin's override, or the job's own
+}
+
 type Job struct {
 	Key Key
-	// at is the calendar occurrence the run is for; zero for an interval job.
-	Run func(ctx context.Context, at time.Time) Outcome
+	Run func(ctx context.Context, cycle Cycle) Outcome
 	// Loop replaces Run for a job that keeps its own loop; it beats and checks its pause through
 	// Scheduler.Recorder.
 	Loop func(ctx context.Context)
@@ -205,7 +210,7 @@ func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob) {
 	lastFired := s.rec.lastRunAt(ctx, key)
 	for {
 		s.rec.Beat(ctx, key, nil)
-		next := nextCalendarRun(s.rec.ScheduleFor(key, sj.def.Schedule), c.Now(), lastFired)
+		next := nextCalendarRun(s.rec.scheduleFor(key, sj.def.Schedule), c.Now(), lastFired)
 		s.log.Info("scheduled next job run", "job", string(key), "next_run_at", next)
 		fired, ok := s.rec.waitForCalendarRun(ctx, key, sj.def.Schedule, lastFired)
 		if !ok {
@@ -222,7 +227,7 @@ func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob) {
 
 func (s *Scheduler) runCycle(ctx context.Context, sj scheduledJob, at time.Time) {
 	started := s.rec.clockOrSystem().Now()
-	out := sj.job.Run(ctx, at)
+	out := sj.job.Run(ctx, Cycle{At: at, Schedule: s.rec.scheduleFor(sj.job.Key, sj.def.Schedule)})
 	s.record(ctx, sj, started, out)
 }
 

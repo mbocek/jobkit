@@ -12,7 +12,7 @@ import (
 
 func TestScheduler_RegisterRefusesAnIntervalThatWouldSpin(t *testing.T) {
 	h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-	noop := func(context.Context, time.Time) jobs.Outcome { return jobs.Outcome{} }
+	noop := func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }
 	zero := jobs.Every(0)
 
 	require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Schedule: &zero, Run: noop}) })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -215,4 +216,26 @@ func TestScheduler_OverviewCarriesStatusRunsAndHealthOfAFailedRun(t *testing.T) 
 	require.Len(t, view.Runs, 1)
 	require.Equal(t, jobs.RunFailed, view.Runs[0].Status)
 	require.Equal(t, jobs.HealthFailing, view.Health)
+}
+
+func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
+	h := newAdminHarness(t)
+	_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.Every(10*time.Minute), uuid.Nil)
+	require.NoError(t, err)
+	got := make(chan jobs.Schedule, 1)
+	h.sched.Register(jobs.Job{Key: testInterval, Poll: time.Minute, RunAtStart: true,
+		Run: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
+			select {
+			case got <- cycle.Schedule:
+			default:
+			}
+			return jobs.Outcome{}
+		}})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	h.sched.Start(ctx, wg.Go)
+	t.Cleanup(func() { cancel(); wg.Wait() })
+
+	require.Equal(t, jobs.Every(10*time.Minute), <-got, "a polled job decides what is due from the admin's interval")
 }

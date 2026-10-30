@@ -26,7 +26,7 @@ func Example() {
 	scheduler.Register(jobs.Job{
 		Key:        cleanup,
 		RunAtStart: true,
-		Run: func(context.Context, time.Time) jobs.Outcome {
+		Run: func(context.Context, jobs.Cycle) jobs.Outcome {
 			deleted := 3
 			close(ran)
 			return jobs.Outcome{Items: &deleted}

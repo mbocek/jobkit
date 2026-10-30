@@ -120,8 +120,8 @@ func sameMonth(c, fired time.Time, loc *time.Location) bool {
 // change reaches a job that is days away from its next run.
 const settingsWakeEvery = 30 * time.Second
 
-// ScheduleFor is the admin's override for key, or def when there is none.
-func (r *Recorder) ScheduleFor(key Key, def Schedule) Schedule {
+// scheduleFor is the admin's override for key, or def when there is none.
+func (r *Recorder) scheduleFor(key Key, def Schedule) Schedule {
 	if r == nil {
 		return def
 	}
@@ -168,7 +168,7 @@ func (r *Recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule
 	c := r.clockOrSystem()
 	anchor := c.Now()
 	for {
-		next := nextCalendarRun(r.ScheduleFor(key, def), anchor, lastFired)
+		next := nextCalendarRun(r.scheduleFor(key, def), anchor, lastFired)
 		now := c.Now()
 		if !next.After(now) {
 			return next, true
