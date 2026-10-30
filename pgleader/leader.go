@@ -1,5 +1,5 @@
 // Package pgleader elects a single runner for background jobs that must run on exactly one node. The
-// leader holds a lease in platform.leader_leases and renews it through a dedicated leader pool, so
+// leader holds a lease in the leader_leases table and renews it through a dedicated leader pool, so
 // it keeps no connection between renewals: edumeal-docs/docs/300-code-notes-api.md#leader-election
 package pgleader
 
@@ -50,10 +50,10 @@ const (
 	SurrenderPointMissed   = "surrender_point_missed"
 )
 
-// elector runs a function on exactly one node at a time via a lease in platform.leader_leases.
+// elector runs a function on exactly one node at a time via a lease row keyed by the job's name.
 type elector struct {
 	pool           *pgxpool.Pool
-	objID          int32
+	leases         string // the schema-qualified lease table
 	name           string
 	holder         uuid.UUID
 	retry          time.Duration
@@ -90,22 +90,21 @@ func withHooks(h Hooks) option {
 	return func(e *elector) { e.onState, e.onSurrender = h.OnState, h.OnSurrender }
 }
 
-// newElector elects a leader for objID over pool. name labels every log line as "job" and is
-// stored on the lease row.
-func newElector(pool *pgxpool.Pool, objID int32, name string, log *slog.Logger, opts ...option) *elector {
-	// The holder is per elector, not per process: two electors of one object in one process would
+// newElector elects a leader for the job name over pool, with its lease in schema.
+func newElector(pool *pgxpool.Pool, schema, name string, log *slog.Logger, opts ...option) *elector {
+	// The holder is per elector, not per process: two electors of one job in one process would
 	// otherwise renew each other's lease and both lead.
 	holder := uuid.New()
 	e := &elector{
 		pool:           pool,
-		objID:          objID,
+		leases:         pgx.Identifier{schemaOrDefault(schema), "leader_leases"}.Sanitize(),
 		name:           name,
 		holder:         holder,
 		retry:          defaultRetry,
 		renewInterval:  defaultRenewInterval,
 		leaseTTL:       defaultLeaseTTL,
 		windDownBudget: defaultWindDownBudget,
-		log:            log.With("component", "leader", "job", name, "lock_obj", int(objID), "holder", holder.String()),
+		log:            log.With("component", "leader", "job", name, "holder", holder.String()),
 	}
 	for _, o := range opts {
 		o(e)
@@ -191,14 +190,13 @@ func (e *elector) claimLease(ctx context.Context, deadline time.Time) (bool, err
 		}
 		var holder uuid.UUID
 		err := tx.QueryRow(ctx, `
-			INSERT INTO platform.leader_leases (obj_id, job, holder, expires_at)
-			VALUES ($1, $2, $3, now() + make_interval(secs => $4))
-			ON CONFLICT (obj_id) DO UPDATE
-			SET job = EXCLUDED.job, holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
-			WHERE platform.leader_leases.expires_at < now()
-			   OR platform.leader_leases.holder = EXCLUDED.holder
+			INSERT INTO `+e.leases+` AS lease (job, holder, expires_at)
+			VALUES ($1, $2, now() + make_interval(secs => $3))
+			ON CONFLICT (job) DO UPDATE
+			SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+			WHERE lease.expires_at < now() OR lease.holder = EXCLUDED.holder
 			RETURNING holder`,
-			e.objID, e.name, e.holder, e.leaseTTL.Seconds()).Scan(&holder)
+			e.name, e.holder, e.leaseTTL.Seconds()).Scan(&holder)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -286,8 +284,8 @@ func (e *elector) renewLease(ctx context.Context, surrenderAt time.Time) bool {
 func (e *elector) releaseLease() {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
-	tag, err := e.pool.Exec(ctx, `DELETE FROM platform.leader_leases WHERE obj_id = $1 AND holder = $2`,
-		e.objID, e.holder)
+	tag, err := e.pool.Exec(ctx, `DELETE FROM `+e.leases+` WHERE job = $1 AND holder = $2`,
+		e.name, e.holder)
 	if err != nil {
 		e.log.Warn("released leadership, but the lease delete failed - it expires on its own", "error", err)
 		return

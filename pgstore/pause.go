@@ -14,17 +14,17 @@ func (s *Store) Pause(ctx context.Context, key jobs.Key, reason string, by uuid.
 	if by != uuid.Nil {
 		byPtr = &by
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO platform.job_pauses (job, reason, paused_by, paused_at)
+	_, err := s.pool.Exec(ctx, s.sql(`
+		INSERT INTO {schema}.job_pauses (job, reason, paused_by, paused_at)
 		VALUES ($1, $2, $3, now())
-		ON CONFLICT (job) DO UPDATE SET reason = $2, paused_by = $3, paused_at = now()`,
+		ON CONFLICT (job) DO UPDATE SET reason = $2, paused_by = $3, paused_at = now()`),
 		string(key), reason, byPtr)
 	return err
 }
 
 // Resume reports whether the job was paused at all.
 func (s *Store) Resume(ctx context.Context, key jobs.Key) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM platform.job_pauses WHERE job = $1`, string(key))
+	tag, err := s.pool.Exec(ctx, s.sql(`DELETE FROM {schema}.job_pauses WHERE job = $1`), string(key))
 	if err != nil {
 		return false, err
 	}
@@ -32,8 +32,8 @@ func (s *Store) Resume(ctx context.Context, key jobs.Key) (bool, error) {
 }
 
 func (s *Store) loadPauses(ctx context.Context, into map[jobs.Key]jobs.Pause) error {
-	rows, err := s.pool.Query(ctx, `
-		SELECT job, reason, paused_by, paused_at FROM platform.job_pauses`)
+	rows, err := s.pool.Query(ctx, s.sql(`
+		SELECT job, reason, paused_by, paused_at FROM {schema}.job_pauses`))
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func (s *Store) loadPauses(ctx context.Context, into map[jobs.Key]jobs.Pause) er
 }
 
 func (s *Store) PausedKeys(ctx context.Context) (map[jobs.Key]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT job FROM platform.job_pauses`)
+	rows, err := s.pool.Query(ctx, s.sql(`SELECT job FROM {schema}.job_pauses`))
 	if err != nil {
 		return nil, err
 	}

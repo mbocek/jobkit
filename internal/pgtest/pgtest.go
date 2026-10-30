@@ -43,7 +43,7 @@ func Start(ctx context.Context) (pool *pgxpool.Pool, stop func(), err error) {
 		return nil, nil, fmt.Errorf("ping postgres: %w", err)
 	}
 
-	if err := pgstore.EnsureSchema(ctx, pool); err != nil {
+	if err := pgstore.EnsureSchema(ctx, pool, ""); err != nil {
 		pool.Close()
 		_ = container.Terminate(ctx)
 		return nil, nil, fmt.Errorf("ensure jobs schema: %w", err)

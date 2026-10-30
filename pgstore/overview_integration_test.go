@@ -39,7 +39,7 @@ func truncateJobs(t *testing.T) {
 
 func overview(t *testing.T) jobs.Overview {
 	t.Helper()
-	ov, err := pgstore.New(pool, testCatalog).Overview(context.Background(), 10)
+	ov, err := pgstore.New(pool, "").Overview(context.Background(), 10)
 	require.NoError(t, err)
 	return ov
 }
@@ -47,8 +47,8 @@ func overview(t *testing.T) jobs.Overview {
 func TestOverview_ReadsLeaderLeasesByJobName(t *testing.T) {
 	truncateJobs(t)
 	_, err := pool.Exec(context.Background(), `
-		INSERT INTO platform.leader_leases (obj_id, job, holder, expires_at)
-		VALUES (4, 'email_audit_cleanup', gen_random_uuid(), now() + interval '30 seconds')`)
+		INSERT INTO platform.leader_leases (job, holder, expires_at)
+		VALUES ('email_audit_cleanup', gen_random_uuid(), now() + interval '30 seconds')`)
 	require.NoError(t, err)
 
 	lease, ok := overview(t).Leases[keyEmailAuditCleanup]

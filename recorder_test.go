@@ -20,16 +20,8 @@ const (
 	recPoller  jobs.Key = "rec_poller"
 )
 
-func recorderDefinitions() []jobs.Definition {
-	return []jobs.Definition{
-		{Key: recCleanup, Kind: jobs.KindRun, Schedule: jobs.Every(24 * time.Hour), MaxSilence: 26 * time.Hour, Editable: true, MinEvery: time.Hour, MaxEvery: 7 * 24 * time.Hour},
-		{Key: recDigest, Kind: jobs.KindRun, Schedule: jobs.Daily(6, 0, "Europe/Prague"), MaxSilence: 26 * time.Hour, Editable: true},
-		{Key: recPoller, Kind: jobs.KindPoller, Schedule: jobs.Every(10 * time.Second), MaxSilence: 5 * time.Minute},
-	}
-}
-
 func newMemRecorder(clock jobs.Clock) (*jobs.Recorder, *memstore.Store) {
-	store := memstore.New(recorderDefinitions())
+	store := memstore.New()
 	return jobs.NewRecorder(store, "api-test", slog.New(slog.DiscardHandler), jobs.WithClock(clock)), store
 }
 

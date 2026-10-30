@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,25 +13,38 @@ import (
 )
 
 type Store struct {
-	pool *pgxpool.Pool
-	defs map[jobs.Key]jobs.Definition
+	pool   *pgxpool.Pool
+	schema string
 }
 
-func New(pool *pgxpool.Pool, defs []jobs.Definition) *Store {
-	byKey := make(map[jobs.Key]jobs.Definition, len(defs))
-	for _, def := range defs {
-		byKey[def.Key] = def
+// New reads and writes the tables EnsureSchema creates in schema; empty means "platform".
+func New(pool *pgxpool.Pool, schema string) *Store {
+	return &Store{pool: pool, schema: schemaOrDefault(schema)}
+}
+
+func schemaOrDefault(schema string) string {
+	if schema == "" {
+		return "platform"
 	}
-	return &Store{pool: pool, defs: byKey}
+	return schema
+}
+
+// sql puts the store's schema into a query written against {schema}.
+func (s *Store) sql(query string) string {
+	return withSchema(query, s.schema)
+}
+
+func withSchema(query, schema string) string {
+	return strings.ReplaceAll(query, "{schema}", pgx.Identifier{schema}.Sanitize())
 }
 
 const upsertStatusOK = `
-	INSERT INTO platform.job_status (job, last_beat_at, last_ok_at, last_host)
+	INSERT INTO {schema}.job_status (job, last_beat_at, last_ok_at, last_host)
 	VALUES ($1, $2, $2, $3)
 	ON CONFLICT (job) DO UPDATE SET last_beat_at = $2, last_ok_at = $2, last_host = $3`
 
 const upsertStatusError = `
-	INSERT INTO platform.job_status (job, last_beat_at, last_error_at, last_error, last_host)
+	INSERT INTO {schema}.job_status (job, last_beat_at, last_error_at, last_error, last_host)
 	VALUES ($1, $2, $2, $4, $3)
 	ON CONFLICT (job) DO UPDATE SET last_beat_at = $2, last_error_at = $2, last_error = $4, last_host = $3`
 
@@ -38,17 +52,17 @@ type statusExecer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-func upsertStatus(ctx context.Context, db statusExecer, key jobs.Key, at time.Time, host string, failed bool, errText string) error {
+func (s *Store) upsertStatus(ctx context.Context, db statusExecer, key jobs.Key, at time.Time, host string, failed bool, errText string) error {
 	if failed {
-		_, execErr := db.Exec(ctx, upsertStatusError, string(key), at, host, errText)
+		_, execErr := db.Exec(ctx, s.sql(upsertStatusError), string(key), at, host, errText)
 		return execErr
 	}
-	_, execErr := db.Exec(ctx, upsertStatusOK, string(key), at, host)
+	_, execErr := db.Exec(ctx, s.sql(upsertStatusOK), string(key), at, host)
 	return execErr
 }
 
 func (s *Store) WriteBeat(ctx context.Context, b jobs.Beat) error {
-	return upsertStatus(ctx, s.pool, b.Job, b.At, b.Host, b.Failed, b.Error)
+	return s.upsertStatus(ctx, s.pool, b.Job, b.At, b.Host, b.Failed, b.Error)
 }
 
 func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Duration) error {
@@ -58,17 +72,17 @@ func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Durat
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO platform.job_runs (job, started_at, finished_at, status, items, error, host)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+	if _, err := tx.Exec(ctx, s.sql(`
+		INSERT INTO {schema}.job_runs (job, started_at, finished_at, status, items, error, host)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`),
 		string(run.Job), run.StartedAt, run.FinishedAt, string(run.Status), run.Items, run.Error, run.Host); err != nil {
 		return err
 	}
-	if err := upsertStatus(ctx, tx, run.Job, run.FinishedAt, run.Host, run.Status == jobs.RunFailed, run.Error); err != nil {
+	if err := s.upsertStatus(ctx, tx, run.Job, run.FinishedAt, run.Host, run.Status == jobs.RunFailed, run.Error); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx,
-		`DELETE FROM platform.job_runs WHERE job = $1 AND started_at < $2`,
+		s.sql(`DELETE FROM {schema}.job_runs WHERE job = $1 AND started_at < $2`),
 		string(run.Job), run.FinishedAt.Add(-retention)); err != nil {
 		return err
 	}
@@ -78,7 +92,7 @@ func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Durat
 func (s *Store) LastRunAt(ctx context.Context, key jobs.Key) (time.Time, error) {
 	var last *time.Time
 	if err := s.pool.QueryRow(ctx,
-		`SELECT max(started_at) FROM platform.job_runs WHERE job = $1 AND status <> 'interrupted'`,
+		s.sql(`SELECT max(started_at) FROM {schema}.job_runs WHERE job = $1 AND status <> 'interrupted'`),
 		string(key)).Scan(&last); err != nil {
 		return time.Time{}, err
 	}
@@ -116,9 +130,9 @@ func (s *Store) Overview(ctx context.Context, runsPerJob int) (jobs.Overview, er
 }
 
 func (s *Store) loadStatuses(ctx context.Context, into map[jobs.Key]jobs.Status) error {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.pool.Query(ctx, s.sql(`
 		SELECT job, last_beat_at, last_ok_at, last_error_at, last_error, last_host
-		FROM platform.job_status`)
+		FROM {schema}.job_status`))
 	if err != nil {
 		return err
 	}
@@ -134,14 +148,14 @@ func (s *Store) loadStatuses(ctx context.Context, into map[jobs.Key]jobs.Status)
 }
 
 func (s *Store) loadRuns(ctx context.Context, runsPerJob int, into map[jobs.Key][]jobs.Run) error {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.pool.Query(ctx, s.sql(`
 		SELECT id, job, started_at, finished_at, status, items, error, host
 		FROM (
 			SELECT *, row_number() OVER (PARTITION BY job ORDER BY started_at DESC, id DESC) rn
-			FROM platform.job_runs
+			FROM {schema}.job_runs
 		) x
 		WHERE rn <= $1
-		ORDER BY job, started_at DESC, id DESC`, runsPerJob)
+		ORDER BY job, started_at DESC, id DESC`), runsPerJob)
 	if err != nil {
 		return err
 	}
@@ -161,7 +175,7 @@ func collectRuns(rows pgx.Rows, into map[jobs.Key][]jobs.Run) error {
 }
 
 func (s *Store) loadLeases(ctx context.Context, into map[jobs.Key]jobs.Lease) error {
-	rows, err := s.pool.Query(ctx, `SELECT job, expires_at FROM platform.leader_leases`)
+	rows, err := s.pool.Query(ctx, s.sql(`SELECT job, expires_at FROM {schema}.leader_leases`))
 	if err != nil {
 		return err
 	}

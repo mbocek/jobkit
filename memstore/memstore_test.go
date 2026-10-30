@@ -11,7 +11,5 @@ import (
 var _ jobs.Store = (*memstore.Store)(nil)
 
 func TestStoreContract(t *testing.T) {
-	storetest.Run(t, func(_ *testing.T, defs []jobs.Definition) jobs.Store {
-		return memstore.New(defs)
-	})
+	storetest.Run(t, func(*testing.T) jobs.Store { return memstore.New() })
 }

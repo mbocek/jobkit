@@ -26,7 +26,7 @@ func newAdminHarness(t *testing.T) *adminHarness {
 	clock := &fakeClock{now: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)}
 	sched := jobs.NewWithClock(jobs.Config{
 		Catalog: testDefinitions(),
-		Store:   memstore.New(testDefinitions()),
+		Store:   memstore.New(),
 		Host:    "test",
 		Log:     slog.New(slog.DiscardHandler),
 	}, clock)

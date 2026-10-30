@@ -17,6 +17,7 @@ import (
 
 	"edumeal-api/pkg/jobs/internal/pgtest"
 	"edumeal-api/pkg/jobs/pgleader"
+	"edumeal-api/pkg/jobs/pgstore"
 )
 
 var pool *pgxpool.Pool
@@ -33,12 +34,12 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func fastElector(objID int32, opts ...pgleader.Option) *pgleader.Elector {
-	return fastElectorWithTTL(objID, time.Second, opts...)
+func fastElector(name string, opts ...pgleader.Option) *pgleader.Elector {
+	return fastElectorWithTTL(name, time.Second, opts...)
 }
 
-func fastElectorWithTTL(objID int32, ttl time.Duration, opts ...pgleader.Option) *pgleader.Elector {
-	return pgleader.NewElector(pool, objID, "test", slog.New(slog.DiscardHandler), append([]pgleader.Option{
+func fastElectorWithTTL(name string, ttl time.Duration, opts ...pgleader.Option) *pgleader.Elector {
+	return pgleader.NewElector(pool, "", name, slog.New(slog.DiscardHandler), append([]pgleader.Option{
 		pgleader.WithRetry(150 * time.Millisecond),
 		pgleader.WithRenewInterval(150 * time.Millisecond),
 		pgleader.WithLeaseTTL(ttl),
@@ -66,11 +67,11 @@ func (l *surrenderLog) list() []string {
 	return append([]string(nil), l.reasons...)
 }
 
-func leaseHolder(t *testing.T, objID int32) (uuid.UUID, bool) {
+func leaseHolder(t *testing.T, name string) (uuid.UUID, bool) {
 	t.Helper()
 	var holder uuid.UUID
 	err := pool.QueryRow(t.Context(),
-		`SELECT holder FROM platform.leader_leases WHERE obj_id = $1`, objID).Scan(&holder)
+		`SELECT holder FROM platform.leader_leases WHERE job = $1`, name).Scan(&holder)
 	if err != nil {
 		return uuid.Nil, false
 	}
@@ -94,7 +95,7 @@ func TestElector_SingleLeaderAtATime(t *testing.T) {
 		atomic.AddInt32(&running, -1)
 	}
 
-	const obj int32 = 90
+	const obj = "lease-90"
 	go fastElector(obj).Run(ctx, fn)
 	go fastElector(obj).Run(ctx, fn)
 
@@ -120,7 +121,7 @@ func TestElector_FailoverToStandby(t *testing.T) {
 		}
 	}
 
-	const obj int32 = 91
+	const obj = "lease-91"
 	go fastElector(obj).Run(ctx1, mk(1))
 	go fastElector(obj).Run(ctx2, mk(2))
 
@@ -156,7 +157,7 @@ func TestElector_LostLeaseSurrendersAndExpiredLeaseIsTakenOver(t *testing.T) {
 		}
 	}
 
-	const obj int32 = 92
+	const obj = "lease-92"
 	var surrenders surrenderLog
 	go fastElector(obj, surrenders.hook()).Run(ctx, fn)
 	require.Eventually(t, func() bool { return running.Load() == 1 },
@@ -164,7 +165,7 @@ func TestElector_LostLeaseSurrendersAndExpiredLeaseIsTakenOver(t *testing.T) {
 
 	foreignHolder := uuid.New()
 	_, err := pool.Exec(ctx, `UPDATE platform.leader_leases
-		SET holder = $2, expires_at = now() + interval '1 hour' WHERE obj_id = $1`, obj, foreignHolder)
+		SET holder = $2, expires_at = now() + interval '1 hour' WHERE job = $1`, obj, foreignHolder)
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool { return surrendered.Load() && running.Load() == 0 },
@@ -174,7 +175,7 @@ func TestElector_LostLeaseSurrendersAndExpiredLeaseIsTakenOver(t *testing.T) {
 		3*time.Second, 100*time.Millisecond, "nobody may lead while a foreign lease is live")
 
 	_, err = pool.Exec(ctx, `UPDATE platform.leader_leases
-		SET expires_at = now() - interval '1 second' WHERE obj_id = $1`, obj)
+		SET expires_at = now() - interval '1 second' WHERE job = $1`, obj)
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
@@ -199,7 +200,7 @@ func TestElector_GracefulStopReleasesLeaseImmediately(t *testing.T) {
 		}
 	}
 
-	const obj int32 = 93
+	const obj = "lease-93"
 	const longLease = time.Hour
 	var surrenders surrenderLog
 	go fastElectorWithTTL(obj, longLease, surrenders.hook()).Run(ctx1, mk(1))
@@ -246,8 +247,8 @@ func TestElector_HoldsNoConnectionWhileLeading(t *testing.T) {
 	defer onePool.Close()
 
 	var starts, stops atomic.Int32
-	const obj int32 = 95
-	elector := pgleader.NewElector(onePool, obj, "test", slog.New(slog.DiscardHandler),
+	const obj = "lease-95"
+	elector := pgleader.NewElector(onePool, "", obj, slog.New(slog.DiscardHandler),
 		pgleader.WithRetry(150*time.Millisecond),
 		pgleader.WithRenewInterval(150*time.Millisecond),
 		pgleader.WithLeaseTTL(time.Second),
@@ -278,7 +279,7 @@ func TestElector_StalledRenewalSurrendersAtExpiry(t *testing.T) {
 	ctx := t.Context()
 
 	var starts, stops atomic.Int32
-	const obj int32 = 97
+	const obj = "lease-97"
 	var surrenders surrenderLog
 	go fastElector(obj, surrenders.hook()).Run(ctx, func(c context.Context) {
 		starts.Add(1)
@@ -291,7 +292,7 @@ func TestElector_StalledRenewalSurrendersAtExpiry(t *testing.T) {
 	rowLock, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = rowLock.Rollback(context.Background()) }()
-	_, err = rowLock.Exec(ctx, `SELECT 1 FROM platform.leader_leases WHERE obj_id = $1 FOR UPDATE`, obj)
+	_, err = rowLock.Exec(ctx, `SELECT 1 FROM platform.leader_leases WHERE job = $1 FOR UPDATE`, obj)
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool { return stops.Load() == 1 },
@@ -320,8 +321,8 @@ func TestElector_StalledRenewalNeverOverlapsWindDown(t *testing.T) {
 		atomic.AddInt32(&running, -1)
 	}
 
-	const obj int32 = 98
-	stalled := pgleader.NewElector(onePool, obj, "test", slog.New(slog.DiscardHandler),
+	const obj = "lease-98"
+	stalled := pgleader.NewElector(onePool, "", obj, slog.New(slog.DiscardHandler),
 		pgleader.WithRetry(150*time.Millisecond),
 		pgleader.WithRenewInterval(150*time.Millisecond),
 		pgleader.WithLeaseTTL(time.Second),
@@ -350,8 +351,8 @@ func TestElector_RenewalRetriesAfterConnectionReset(t *testing.T) {
 	defer leaderPool.Close()
 
 	var starts, stops atomic.Int32
-	const obj int32 = 99
-	elector := pgleader.NewElector(leaderPool, obj, "test", slog.New(slog.DiscardHandler),
+	const obj = "lease-99"
+	elector := pgleader.NewElector(leaderPool, "", obj, slog.New(slog.DiscardHandler),
 		pgleader.WithRetry(150*time.Millisecond),
 		pgleader.WithRenewInterval(150*time.Millisecond),
 		pgleader.WithLeaseTTL(time.Second),
@@ -376,4 +377,24 @@ func TestElector_RenewalRetriesAfterConnectionReset(t *testing.T) {
 
 	require.Never(t, func() bool { return stops.Load() != 0 },
 		3*time.Second, 100*time.Millisecond, "a reset connection must not cost the leadership")
+}
+
+func TestProvider_KeepsItsLeaseInTheConfiguredSchema(t *testing.T) {
+	ctx := t.Context()
+	require.NoError(t, pgstore.EnsureSchema(ctx, pool, "elsewhere"))
+	provider := pgleader.New(pgleader.Config{Pool: pool, Schema: "elsewhere", Log: slog.New(slog.DiscardHandler)})
+
+	leading := make(chan struct{})
+	go provider.Run(ctx, "lease-in-elsewhere", func(c context.Context) {
+		close(leading)
+		<-c.Done()
+	})
+	<-leading
+
+	var rows int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT count(*) FROM elsewhere.leader_leases WHERE job = 'lease-in-elsewhere'`).Scan(&rows))
+	require.Equal(t, 1, rows)
+	_, inDefault := leaseHolder(t, "lease-in-elsewhere")
+	require.False(t, inDefault)
 }

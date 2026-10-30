@@ -17,7 +17,6 @@ import (
 
 type Store struct {
 	mu        sync.Mutex
-	defs      map[jobs.Key]jobs.Definition
 	statuses  map[jobs.Key]jobs.Status
 	runs      map[jobs.Key][]jobs.Run // oldest first
 	nextID    int64
@@ -25,13 +24,8 @@ type Store struct {
 	schedules map[jobs.Key]jobs.Schedule
 }
 
-func New(defs []jobs.Definition) *Store {
-	byKey := make(map[jobs.Key]jobs.Definition, len(defs))
-	for _, def := range defs {
-		byKey[def.Key] = def
-	}
+func New() *Store {
 	return &Store{
-		defs:      byKey,
 		statuses:  map[jobs.Key]jobs.Status{},
 		runs:      map[jobs.Key][]jobs.Run{},
 		pauses:    map[jobs.Key]jobs.Pause{},
@@ -185,16 +179,6 @@ func (s *Store) Schedules(_ context.Context) (map[jobs.Key]jobs.Schedule, error)
 	return s.schedulesLocked(), nil
 }
 
-// The definition decides how a schedule reads, so one stored under another type is no override.
 func (s *Store) schedulesLocked() map[jobs.Key]jobs.Schedule {
-	out := map[jobs.Key]jobs.Schedule{}
-	for key, stored := range s.schedules {
-		def, ok := s.defs[key]
-		if !ok || stored.Type != def.Schedule.Type {
-			continue
-		}
-		stored.Zone = def.Schedule.Zone
-		out[key] = stored
-	}
-	return out
+	return maps.Clone(s.schedules)
 }

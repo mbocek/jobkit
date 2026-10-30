@@ -18,41 +18,31 @@ const (
 	KeyInterval jobs.Key = "contract_interval"
 	KeyDaily    jobs.Key = "contract_daily"
 	KeyMonthly  jobs.Key = "contract_monthly"
-	keyUnknown  jobs.Key = "contract_not_in_catalog"
+	KeyShift    jobs.Key = "contract_shift"
 	zone                 = "Europe/Prague"
 )
 
-// Definitions are the catalog every store under test is built with.
-func Definitions() []jobs.Definition {
-	return []jobs.Definition{
-		{Key: KeyInterval, Kind: jobs.KindRun, Schedule: jobs.Every(time.Hour), MaxSilence: 3 * time.Hour, Editable: true},
-		{Key: KeyDaily, Kind: jobs.KindRun, Schedule: jobs.Daily(3, 0, zone), MaxSilence: 26 * time.Hour, Editable: true},
-		{Key: KeyMonthly, Kind: jobs.KindRun, Schedule: jobs.Monthly(2, 1, 0, zone), MaxSilence: 26 * time.Hour, Editable: true},
-	}
-}
-
-// NewStore returns an empty store built with defs; each call must not see another call's writes.
-type NewStore func(t *testing.T, defs []jobs.Definition) jobs.Store
+// NewStore returns an empty store; each call must not see another call's writes.
+type NewStore func(t *testing.T) jobs.Store
 
 func Run(t *testing.T, newStore NewStore) {
 	t.Helper()
 	tests := map[string]func(*testing.T, jobs.Store){
-		"an empty store has an empty overview":         emptyOverview,
-		"a beat records the status":                    beatRecordsStatus,
-		"a run is listed newest first":                 runsNewestFirst,
-		"a run updates the status":                     runUpdatesStatus,
-		"runs past retention are dropped":              retentionDropsOldRuns,
-		"the overview lists at most runsPerJob runs":   overviewCapsRuns,
-		"last run ignores an interrupted run":          lastRunIgnoresInterrupted,
-		"a pause is replaced":                          pauseReplaced,
-		"resume reports whether the job was paused":    resumeReportsPaused,
-		"a schedule round-trips per its definition":    scheduleRoundTrips,
-		"a schedule outside its definition is ignored": scheduleOutsideDefinitionIgnored,
-		"reset reports whether there was an override":  resetReportsOverride,
-		"concurrent beats are safe":                    concurrentBeats,
+		"an empty store has an empty overview":        emptyOverview,
+		"a beat records the status":                   beatRecordsStatus,
+		"a run is listed newest first":                runsNewestFirst,
+		"a run updates the status":                    runUpdatesStatus,
+		"runs past retention are dropped":             retentionDropsOldRuns,
+		"the overview lists at most runsPerJob runs":  overviewCapsRuns,
+		"last run ignores an interrupted run":         lastRunIgnoresInterrupted,
+		"a pause is replaced":                         pauseReplaced,
+		"resume reports whether the job was paused":   resumeReportsPaused,
+		"a schedule round-trips with type and zone":   scheduleRoundTrips,
+		"reset reports whether there was an override": resetReportsOverride,
+		"concurrent beats are safe":                   concurrentBeats,
 	}
 	for name, test := range tests {
-		t.Run(name, func(t *testing.T) { test(t, newStore(t, Definitions())) })
+		t.Run(name, func(t *testing.T) { test(t, newStore(t)) })
 	}
 }
 
@@ -217,11 +207,13 @@ func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Every(30*time.Minute), uuid.New()))
 	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily(5, 30, zone), uuid.Nil))
 	require.NoError(t, s.SetSchedule(ctx, KeyMonthly, jobs.Monthly(5, 2, 15, zone), uuid.Nil))
+	require.NoError(t, s.SetSchedule(ctx, KeyShift, jobs.WorkingDays(15, 0, "UTC"), uuid.Nil))
 
 	want := map[jobs.Key]jobs.Schedule{
 		KeyInterval: jobs.Every(30 * time.Minute),
 		KeyDaily:    jobs.Daily(5, 30, zone),
 		KeyMonthly:  jobs.Monthly(5, 2, 15, zone),
+		KeyShift:    jobs.WorkingDays(15, 0, "UTC"),
 	}
 	got, err := s.Schedules(ctx)
 	require.NoError(t, err)
@@ -232,16 +224,6 @@ func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 	got, err = s.Schedules(ctx)
 	require.NoError(t, err)
 	require.Equal(t, jobs.Daily(6, 0, zone), got[KeyDaily], "a second change replaces the first")
-}
-
-func scheduleOutsideDefinitionIgnored(t *testing.T, s jobs.Store) {
-	ctx := context.Background()
-	require.NoError(t, s.SetSchedule(ctx, keyUnknown, jobs.Every(time.Minute), uuid.Nil))
-	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Daily(4, 0, zone), uuid.Nil))
-
-	got, err := s.Schedules(ctx)
-	require.NoError(t, err)
-	require.Empty(t, got, "a job outside the catalog, or a schedule its definition cannot read, is no override")
 }
 
 func resetReportsOverride(t *testing.T, s jobs.Store) {

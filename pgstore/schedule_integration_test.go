@@ -23,7 +23,7 @@ func truncateSchedules(t *testing.T) {
 func TestSchedule_OverrideRoundTripsThroughOverviewAndReset(t *testing.T) {
 	truncateSchedules(t)
 	ctx := context.Background()
-	store := pgstore.New(pool, testCatalog)
+	store := pgstore.New(pool, "")
 
 	require.NoError(t, store.SetSchedule(ctx, keyNotificationScheduler, jobs.Monthly(5, 2, 30, pragueZone), uuid.New()))
 	require.NoError(t, store.SetSchedule(ctx, keyGeocoder, jobs.Every(time.Minute), uuid.Nil))
@@ -45,13 +45,9 @@ func TestSchedule_OverrideRoundTripsThroughOverviewAndReset(t *testing.T) {
 	require.NotContains(t, ov.Schedules, keyGeocoder)
 }
 
-func TestSchedule_RowThatNoLongerFitsTheJobTypeIsIgnored(t *testing.T) {
+func TestSchedule_TableRefusesColumnsThatDoNotFitTheType(t *testing.T) {
 	truncateSchedules(t)
 	_, err := pool.Exec(context.Background(),
-		`INSERT INTO platform.job_schedules (job, hour, minute) VALUES ('geocoder', 3, 0)`)
-	require.NoError(t, err)
-
-	ov, err := pgstore.New(pool, testCatalog).Overview(context.Background(), 10)
-	require.NoError(t, err)
-	require.NotContains(t, ov.Schedules, keyGeocoder, "an interval job cannot read a time of day")
+		`INSERT INTO platform.job_schedules (job, type, hour, minute) VALUES ('geocoder', 'interval', 3, 0)`)
+	require.ErrorContains(t, err, "job_schedules_columns_fit_type")
 }

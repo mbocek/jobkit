@@ -10,7 +10,7 @@ two extension points, `Store` and `LeaderProvider`, with Postgres implementation
 | Package | What it is |
 |---------|------------|
 | `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, `LoopJob` for jobs with their own loop, the `Store` and `LeaderProvider` interfaces |
-| `jobs/pgstore` | `Store` on Postgres (`platform.job_*` tables) and `EnsureSchema` |
+| `jobs/pgstore` | `Store` on Postgres (`job_*` tables in a schema of your choice) and `EnsureSchema` |
 | `jobs/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
 | `jobs/memstore` | `Store` in memory, for tests and a single process |
 | `jobs/storetest` | The contract every `Store` must pass: `storetest.Run(t, newStore)` |
@@ -25,8 +25,8 @@ catalog := []jobs.Definition{
 }
 scheduler := jobs.New(jobs.Config{
 	Catalog: catalog,
-	Store:   pgstore.New(pool, catalog),
-	Leaders: pgleader.New(pgleader.Config{Pool: leaderPool, LeaseIDs: leaseIDs, Log: logger}), // nil: this process leads every job
+	Store:   pgstore.New(pool, "platform"),
+	Leaders: pgleader.New(pgleader.Config{Pool: leaderPool, Schema: "platform", Log: logger}), // nil: this process leads every job
 	Host:    hostname,
 	Log:     logger,
 })
@@ -132,31 +132,35 @@ replica at once and reaches the others with their next refresh, within 30 s.
 
 ```go
 func TestContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T, defs []jobs.Definition) jobs.Store { return newEmptyStore(defs) })
+	storetest.Run(t, func(t *testing.T) jobs.Store { return newEmptyStore() })
 }
 ```
 
-The core validates a pause reason and a schedule before it hands them over. `WriteRun` stores the
-run, updates the job's status and drops its runs older than the retention in one step.
-`memstore` is the shortest complete implementation.
+The core validates a pause reason and a schedule before it hands them over, and ignores a stored
+schedule whose type is not the job's, so a store keeps what it is given and needs no catalog.
+`WriteRun` stores the run, updates the job's status and drops its runs older than the retention in
+one step. `memstore` is the shortest complete implementation.
 
 **Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
 context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`
 must return soon after its context ends, because the next leader may start as soon as the lease
 is free.
 
-`pgleader` is that provider on Postgres. `pgleader.New(Config)` takes a lease id per
-leader-elected key, which must never be renumbered on a running fleet, and its own small pool from
-`pgleader.NewPool`, so a saturated application pool cannot cost a replica its leaderships.
+`pgleader` is that provider on Postgres. A lease row is keyed by the job's name, so renaming a
+leader-elected job on a running fleet lets the old and the new release lead it at once.
+`pgleader.New(Config)` takes its own small pool from `pgleader.NewPool`, so a saturated
+application pool cannot cost a replica its leaderships.
 `Config.Hooks` reports each job's leadership changes and the reason whenever a leader gives up
 (`SurrenderRenewalFailed`, `SurrenderTakenOver`, `SurrenderPointMissed`), which is what a "no
 leader" alert and a surrender counter hang on.
 
 ## Schema
 
-`pgstore.EnsureSchema(ctx, pool)` creates the `platform` schema and its five tables when they are
+The tables live in one schema, `platform` unless `pgstore.New`, `pgleader.Config.Schema` and
+`EnsureSchema` name another; all three must name the same one.
+`pgstore.EnsureSchema(ctx, pool, schema)` creates the schema and its five tables when they are
 missing. An application that migrates its own database copies `pgstore/schema.sql` into a migration
-instead, and should test that the two do not drift (edumeal does, in
+instead, with `{schema}` replaced, and should test that the two do not drift (edumeal does, in
 `internal/jobcatalog/schema_integration_test.go`).
 
 The logger is a `*slog.Logger`; every line carries `job` and a `component`.

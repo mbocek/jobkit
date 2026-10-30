@@ -21,7 +21,7 @@ func truncatePauses(t *testing.T) {
 
 func TestPause_ShowsInOverviewWithReasonAndResumeRemovesIt(t *testing.T) {
 	truncatePauses(t)
-	store := pgstore.New(pool, testCatalog)
+	store := pgstore.New(pool, "")
 	ctx := context.Background()
 
 	by := uuid.New()
@@ -49,7 +49,7 @@ func TestPause_ShowsInOverviewWithReasonAndResumeRemovesIt(t *testing.T) {
 
 func TestPause_PausingAgainReplacesTheReason(t *testing.T) {
 	truncatePauses(t)
-	store := pgstore.New(pool, testCatalog)
+	store := pgstore.New(pool, "")
 	ctx := context.Background()
 
 	require.NoError(t, store.Pause(ctx, keyGeocoder, "first", uuid.Nil))
