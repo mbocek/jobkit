@@ -26,7 +26,7 @@ catalog := []jobs.Definition{
 scheduler := jobs.New(jobs.Config{
 	Catalog: catalog,
 	Store:   pgstore.New(pool, catalog),
-	Leaders: pgleader.NewProvider(leaderPool, leaseIDs, logger, nil), // nil: this process leads every job
+	Leaders: pgleader.New(pgleader.Config{Pool: leaderPool, LeaseIDs: leaseIDs, Log: logger}), // nil: this process leads every job
 	Host:    hostname,
 	Log:     logger,
 })
@@ -141,8 +141,14 @@ run, updates the job's status and drops its runs older than the retention in one
 **Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
 context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`
 must return soon after its context ends, because the next leader may start as soon as the lease
-is free. `pgleader.NewProvider` takes a lease id per leader-elected key, and its own small pool
-(`pgleader.NewPool`), so a saturated application pool cannot cost a replica its leaderships.
+is free.
+
+`pgleader` is that provider on Postgres. `pgleader.New(Config)` takes a lease id per
+leader-elected key, which must never be renumbered on a running fleet, and its own small pool from
+`pgleader.NewPool`, so a saturated application pool cannot cost a replica its leaderships.
+`Config.Hooks` reports each job's leadership changes and the reason whenever a leader gives up
+(`SurrenderRenewalFailed`, `SurrenderTakenOver`, `SurrenderPointMissed`), which is what a "no
+leader" alert and a surrender counter hang on.
 
 ## Schema
 

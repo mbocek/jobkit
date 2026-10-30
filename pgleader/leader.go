@@ -15,11 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// LockClass namespaces background-job advisory locks (the photo variant worker's per-batch lock) -
-// the first of the two advisory-lock keys. The value is arbitrary: what guarantees no collision
-// with golang-migrate is the two-KEY form, not the number.
-const LockClass int32 = 4242
-
 const (
 	defaultRetry          = 15 * time.Second
 	defaultRenewInterval  = 10 * time.Second
@@ -36,16 +31,17 @@ const (
 )
 
 // NewPool opens the dedicated pool electors claim and renew leases through, sized for that alone,
-// so a saturated application pool cannot cost a replica its leaderships.
-func NewPool(ctx context.Context, cfg *pgxpool.Config) (*pgxpool.Pool, error) {
+// so a saturated application pool cannot cost a replica its leaderships. applicationName tells its
+// connections apart in pg_stat_activity.
+func NewPool(ctx context.Context, cfg *pgxpool.Config, applicationName string) (*pgxpool.Pool, error) {
 	leaderCfg := cfg.Copy()
 	leaderCfg.MaxConns = leaderPoolMaxConns
 	leaderCfg.MinConns = 0
-	leaderCfg.ConnConfig.RuntimeParams["application_name"] = "edumeal-api-leader"
+	leaderCfg.ConnConfig.RuntimeParams["application_name"] = applicationName
 	return pgxpool.NewWithConfig(ctx, leaderCfg)
 }
 
-// Reasons a leader gives up leadership, reported to WithSurrenderHook. A clean stop is not one.
+// Reasons a leader gives up leadership, reported to Hooks.OnSurrender. A clean stop is not one.
 // SurrenderPointMissed means the renewal tick came after the surrender point (a paused process),
 // so fn may already have run alongside a standby.
 const (
@@ -54,8 +50,8 @@ const (
 	SurrenderPointMissed   = "surrender_point_missed"
 )
 
-// Elector runs a function on exactly one node at a time via a lease in platform.leader_leases.
-type Elector struct {
+// elector runs a function on exactly one node at a time via a lease in platform.leader_leases.
+type elector struct {
 	pool           *pgxpool.Pool
 	objID          int32
 	name           string
@@ -73,41 +69,34 @@ type Elector struct {
 	standbyLogged bool
 }
 
-// Option configures an Elector.
-type Option func(*Elector)
+type option func(*elector)
 
-// WithRetry sets how often a standby node re-attempts to acquire leadership.
-// It also bounds failover latency after a leader dies.
-func WithRetry(d time.Duration) Option { return func(e *Elector) { e.retry = d } }
+// withRetry sets how often a standby re-attempts to acquire leadership, which bounds failover
+// latency after a leader dies.
+func withRetry(d time.Duration) option { return func(e *elector) { e.retry = d } }
 
-// WithRenewInterval sets how often the leader extends its lease.
-func WithRenewInterval(d time.Duration) Option { return func(e *Elector) { e.renewInterval = d } }
+func withRenewInterval(d time.Duration) option { return func(e *elector) { e.renewInterval = d } }
 
-// WithLeaseTTL sets how long a lease outlives its last renewal - the failover latency after a
+// withLeaseTTL sets how long a lease outlives its last renewal: the failover latency after a
 // leader dies without releasing it.
-func WithLeaseTTL(d time.Duration) Option { return func(e *Elector) { e.leaseTTL = d } }
+func withLeaseTTL(d time.Duration) option { return func(e *elector) { e.leaseTTL = d } }
 
-// WithWindDownBudget sets how long before its lease expires a leader that cannot renew gives up,
+// withWindDownBudget sets how long before its lease expires a leader that cannot renew gives up,
 // which is how long fn has to return before a standby may claim the lease. It must cover the
 // slowest job's wind-down after cancellation, plus unresponsiveConnGrace.
-func WithWindDownBudget(d time.Duration) Option { return func(e *Elector) { e.windDownBudget = d } }
+func withWindDownBudget(d time.Duration) option { return func(e *elector) { e.windDownBudget = d } }
 
-// WithStateHook registers a callback invoked when this node acquires (true) or
-// releases (false) leadership. Used to drive an observability gauge so "no node
-// is the leader" is alertable. The hook must not block.
-func WithStateHook(fn func(isLeader bool)) Option { return func(e *Elector) { e.onState = fn } }
+func withHooks(h Hooks) option {
+	return func(e *elector) { e.onState, e.onSurrender = h.OnState, h.OnSurrender }
+}
 
-// WithSurrenderHook registers a callback invoked with one of the Surrender* reasons each time this node gives leadership up while still running. The hook must not block.
-func WithSurrenderHook(fn func(reason string)) Option { return func(e *Elector) { e.onSurrender = fn } }
-
-// New creates an Elector electing leadership for the given object id over pool, which should be
-// the one NewPool opens. name is a human-readable job label attached to every log line as the
-// "job" field and stored on the lease row.
-func New(pool *pgxpool.Pool, objID int32, name string, log *slog.Logger, opts ...Option) *Elector {
+// newElector elects a leader for objID over pool. name labels every log line as "job" and is
+// stored on the lease row.
+func newElector(pool *pgxpool.Pool, objID int32, name string, log *slog.Logger, opts ...option) *elector {
 	// The holder is per elector, not per process: two electors of one object in one process would
 	// otherwise renew each other's lease and both lead.
 	holder := uuid.New()
-	e := &Elector{
+	e := &elector{
 		pool:           pool,
 		objID:          objID,
 		name:           name,
@@ -132,7 +121,7 @@ func New(pool *pgxpool.Pool, objID int32, name string, log *slog.Logger, opts ..
 // Run blocks until ctx is cancelled, running fn(leaderCtx) while this node holds leadership. fn
 // MUST return promptly when leaderCtx is cancelled. When not the leader, Run retries every retry
 // interval, so a standby takes over within it.
-func (e *Elector) Run(ctx context.Context, fn func(context.Context)) {
+func (e *elector) Run(ctx context.Context, fn func(context.Context)) {
 	for {
 		if ctx.Err() != nil {
 			return
@@ -148,7 +137,7 @@ func (e *Elector) Run(ctx context.Context, fn func(context.Context)) {
 
 // leadAndRun claims the lease and, if it wins, runs fn until fn returns or the lease is lost. It
 // returns immediately when another node holds the lease.
-func (e *Elector) leadAndRun(ctx context.Context, fn func(context.Context)) {
+func (e *elector) leadAndRun(ctx context.Context, fn func(context.Context)) {
 	claimedAt := time.Now()
 	claimDeadline := claimedAt.Add(e.renewInterval)
 	claimCtx, cancelClaim := context.WithDeadline(ctx, claimDeadline.Add(unresponsiveConnGrace))
@@ -188,7 +177,7 @@ func (e *Elector) leadAndRun(ctx context.Context, fn func(context.Context)) {
 // clock, so replica clocks never disagree about who holds it. The server aborts the statement at
 // deadline, measured once a connection is in hand: a client-side cancel closes the socket without
 // cancelling the backend, which would keep waiting on a row lock.
-func (e *Elector) claimLease(ctx context.Context, deadline time.Time) (bool, error) {
+func (e *elector) claimLease(ctx context.Context, deadline time.Time) (bool, error) {
 	var claimed bool
 	err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		timeout := time.Until(deadline)
@@ -224,7 +213,7 @@ func (e *Elector) claimLease(ctx context.Context, deadline time.Time) (bool, err
 
 // keepLease renews the lease every renewInterval and surrenders leadership once a renewal is
 // rejected or cannot succeed before the surrender point.
-func (e *Elector) keepLease(ctx context.Context, lastRenewSent time.Time, surrender context.CancelFunc, done chan<- struct{}) {
+func (e *elector) keepLease(ctx context.Context, lastRenewSent time.Time, surrender context.CancelFunc, done chan<- struct{}) {
 	defer close(done)
 	t := time.NewTicker(e.renewInterval)
 	defer t.Stop()
@@ -253,14 +242,14 @@ func (e *Elector) keepLease(ctx context.Context, lastRenewSent time.Time, surren
 
 // surrenderPoint is when a leader that has not renewed since lastRenewSent must give up: the
 // wind-down budget before the lease expires, so fn can return before a standby can claim.
-func (e *Elector) surrenderPoint(lastRenewSent time.Time) time.Time {
+func (e *elector) surrenderPoint(lastRenewSent time.Time) time.Time {
 	return lastRenewSent.Add(e.leaseTTL - e.windDownBudget)
 }
 
 // renewLease extends the lease, retrying a failed attempt until surrenderAt: one reset connection
 // should not restart a job whose lease still has most of its TTL left. The client deadline only
 // backs up the server-side timeout for a pool with no free connection or one that stops answering.
-func (e *Elector) renewLease(ctx context.Context, surrenderAt time.Time) bool {
+func (e *elector) renewLease(ctx context.Context, surrenderAt time.Time) bool {
 	renewCtx, cancel := context.WithDeadline(ctx, surrenderAt.Add(unresponsiveConnGrace))
 	defer cancel()
 
@@ -294,7 +283,7 @@ func (e *Elector) renewLease(ctx context.Context, surrenderAt time.Time) bool {
 
 // releaseLease best-effort deletes this elector's lease so a standby takes over on its next retry
 // instead of waiting for expiry. A fresh context keeps it working during shutdown.
-func (e *Elector) releaseLease() {
+func (e *elector) releaseLease() {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
 	tag, err := e.pool.Exec(ctx, `DELETE FROM platform.leader_leases WHERE obj_id = $1 AND holder = $2`,
@@ -312,7 +301,7 @@ func (e *Elector) releaseLease() {
 
 // logStandby logs the standby state once per transition, not on every retry tick, so this
 // instance's logs show it is deliberately NOT running the job.
-func (e *Elector) logStandby() {
+func (e *elector) logStandby() {
 	if e.standbyLogged {
 		return
 	}
@@ -320,14 +309,14 @@ func (e *Elector) logStandby() {
 	e.standbyLogged = true
 }
 
-func (e *Elector) notifySurrender(reason string) {
+func (e *elector) notifySurrender(reason string) {
 	if e.onSurrender != nil {
 		e.onSurrender(reason)
 	}
 }
 
 // notifyState reports leadership transitions to the optional state hook.
-func (e *Elector) notifyState(isLeader bool) {
+func (e *elector) notifyState(isLeader bool) {
 	if e.onState != nil {
 		e.onState(isLeader)
 	}

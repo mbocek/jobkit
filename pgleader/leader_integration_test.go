@@ -38,7 +38,7 @@ func fastElector(objID int32, opts ...pgleader.Option) *pgleader.Elector {
 }
 
 func fastElectorWithTTL(objID int32, ttl time.Duration, opts ...pgleader.Option) *pgleader.Elector {
-	return pgleader.New(pool, objID, "test", slog.New(slog.DiscardHandler), append([]pgleader.Option{
+	return pgleader.NewElector(pool, objID, "test", slog.New(slog.DiscardHandler), append([]pgleader.Option{
 		pgleader.WithRetry(150 * time.Millisecond),
 		pgleader.WithRenewInterval(150 * time.Millisecond),
 		pgleader.WithLeaseTTL(ttl),
@@ -46,18 +46,18 @@ func fastElectorWithTTL(objID int32, ttl time.Duration, opts ...pgleader.Option)
 	}, opts...)...)
 }
 
-// surrenderLog records the reasons an elector reports through WithSurrenderHook.
+// surrenderLog records the reasons an elector reports through Hooks.OnSurrender.
 type surrenderLog struct {
 	mu      sync.Mutex
 	reasons []string
 }
 
 func (l *surrenderLog) hook() pgleader.Option {
-	return pgleader.WithSurrenderHook(func(reason string) {
+	return pgleader.WithHooks(pgleader.Hooks{OnSurrender: func(reason string) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		l.reasons = append(l.reasons, reason)
-	})
+	}})
 }
 
 func (l *surrenderLog) list() []string {
@@ -247,7 +247,7 @@ func TestElector_HoldsNoConnectionWhileLeading(t *testing.T) {
 
 	var starts, stops atomic.Int32
 	const obj int32 = 95
-	elector := pgleader.New(onePool, obj, "test", slog.New(slog.DiscardHandler),
+	elector := pgleader.NewElector(onePool, obj, "test", slog.New(slog.DiscardHandler),
 		pgleader.WithRetry(150*time.Millisecond),
 		pgleader.WithRenewInterval(150*time.Millisecond),
 		pgleader.WithLeaseTTL(time.Second),
@@ -274,32 +274,6 @@ func TestElector_HoldsNoConnectionWhileLeading(t *testing.T) {
 		3*time.Second, 100*time.Millisecond, "two missed renewals inside the budget must not cost the leadership")
 }
 
-// Advisory locks no longer take part in the election: one held elsewhere does not stop a leader.
-func TestElector_ForeignAdvisoryLockDoesNotPreventLeading(t *testing.T) {
-	ctx := t.Context()
-
-	const obj int32 = 94
-	foreign, err := pool.Acquire(ctx)
-	require.NoError(t, err)
-	defer foreign.Release()
-	_, err = foreign.Exec(ctx, `SELECT pg_advisory_lock($1, $2)`, pgleader.LockClass, obj)
-	require.NoError(t, err)
-	defer func() {
-		_, _ = foreign.Exec(context.Background(), `SELECT pg_advisory_unlock($1, $2)`, pgleader.LockClass, obj)
-	}()
-
-	var running atomic.Int32
-	go fastElector(obj).Run(ctx, func(c context.Context) {
-		running.Add(1)
-		<-c.Done()
-	})
-
-	require.Eventually(t, func() bool { return running.Load() == 1 },
-		3*time.Second, 50*time.Millisecond, "a leader should become active despite the advisory lock")
-}
-
-// A renewal that cannot finish before the lease expires must give up and stop fn, or the leader
-// would run on past expiry while a standby takes over.
 func TestElector_StalledRenewalSurrendersAtExpiry(t *testing.T) {
 	ctx := t.Context()
 
@@ -347,7 +321,7 @@ func TestElector_StalledRenewalNeverOverlapsWindDown(t *testing.T) {
 	}
 
 	const obj int32 = 98
-	stalled := pgleader.New(onePool, obj, "test", slog.New(slog.DiscardHandler),
+	stalled := pgleader.NewElector(onePool, obj, "test", slog.New(slog.DiscardHandler),
 		pgleader.WithRetry(150*time.Millisecond),
 		pgleader.WithRenewInterval(150*time.Millisecond),
 		pgleader.WithLeaseTTL(time.Second),
@@ -371,13 +345,13 @@ func TestElector_StalledRenewalNeverOverlapsWindDown(t *testing.T) {
 // A renewal that hits a reset connection retries on a fresh one instead of restarting the job: the
 // lease still has most of its TTL left.
 func TestElector_RenewalRetriesAfterConnectionReset(t *testing.T) {
-	leaderPool, err := pgleader.NewPool(t.Context(), pool.Config())
+	leaderPool, err := pgleader.NewPool(t.Context(), pool.Config(), "edumeal-api-leader")
 	require.NoError(t, err)
 	defer leaderPool.Close()
 
 	var starts, stops atomic.Int32
 	const obj int32 = 99
-	elector := pgleader.New(leaderPool, obj, "test", slog.New(slog.DiscardHandler),
+	elector := pgleader.NewElector(leaderPool, obj, "test", slog.New(slog.DiscardHandler),
 		pgleader.WithRetry(150*time.Millisecond),
 		pgleader.WithRenewInterval(150*time.Millisecond),
 		pgleader.WithLeaseTTL(time.Second),
