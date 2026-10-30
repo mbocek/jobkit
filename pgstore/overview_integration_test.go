@@ -37,6 +37,15 @@ func truncateJobs(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// databaseNow is what now() in a stored row is measured against: the container's clock drifts from
+// the host's while the machine sleeps.
+func databaseNow(t *testing.T) time.Time {
+	t.Helper()
+	var now time.Time
+	require.NoError(t, pool.QueryRow(context.Background(), `SELECT now()`).Scan(&now))
+	return now
+}
+
 func overview(t *testing.T) jobs.Overview {
 	t.Helper()
 	ov, err := pgstore.New(pool, "").Overview(context.Background(), 10)
@@ -53,7 +62,7 @@ func TestOverview_ReadsLeaderLeasesByJobName(t *testing.T) {
 
 	lease, ok := overview(t).Leases[keyEmailAuditCleanup]
 	require.True(t, ok)
-	require.WithinDuration(t, time.Now().Add(30*time.Second), lease.ExpiresAt, 5*time.Second)
+	require.WithinDuration(t, databaseNow(t).Add(30*time.Second), lease.ExpiresAt, 5*time.Second)
 }
 
 func TestWrite_ErrorTextKeepsWhatATextColumnCanHold(t *testing.T) {

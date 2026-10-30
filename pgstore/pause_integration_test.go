@@ -33,7 +33,7 @@ func TestPause_ShowsInOverviewWithReasonAndResumeRemovesIt(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "SMTP provider down", pause.Reason)
 	require.Equal(t, by, pause.PausedBy)
-	require.WithinDuration(t, time.Now(), pause.PausedAt, 5*time.Second)
+	require.WithinDuration(t, databaseNow(t), pause.PausedAt, 5*time.Second)
 
 	wasPaused, err := store.Resume(ctx, keyNotificationWorker)
 	require.NoError(t, err)
