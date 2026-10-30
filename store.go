@@ -29,6 +29,9 @@ type Run struct {
 
 type Lease struct {
 	ExpiresAt time.Time
+	// Held is judged on the database clock when read: ExpiresAt compared against a viewer's clock
+	// turns stale within one lease TTL and drifts with that clock.
+	Held bool
 }
 
 type Overview struct {

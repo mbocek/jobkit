@@ -181,7 +181,7 @@ func collectRuns(rows pgx.Rows, into map[jobs.Key][]jobs.Run) error {
 }
 
 func (s *Store) loadLeases(ctx context.Context, into map[jobs.Key]jobs.Lease) error {
-	rows, err := s.pool.Query(ctx, s.sql(`SELECT job, expires_at FROM {schema}.leader_leases`))
+	rows, err := s.pool.Query(ctx, s.sql(`SELECT job, expires_at, expires_at > now() FROM {schema}.leader_leases`))
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (s *Store) loadLeases(ctx context.Context, into map[jobs.Key]jobs.Lease) er
 	for rows.Next() {
 		var job jobs.Key
 		var lease jobs.Lease
-		if err := rows.Scan(&job, &lease.ExpiresAt); err != nil {
+		if err := rows.Scan(&job, &lease.ExpiresAt, &lease.Held); err != nil {
 			return err
 		}
 		into[job] = lease

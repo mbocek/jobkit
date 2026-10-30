@@ -63,6 +63,19 @@ func TestOverview_ReadsLeaderLeasesByJobName(t *testing.T) {
 	lease, ok := overview(t).Leases[keyEmailAuditCleanup]
 	require.True(t, ok)
 	require.WithinDuration(t, databaseNow(t).Add(30*time.Second), lease.ExpiresAt, 5*time.Second)
+	require.True(t, lease.Held)
+}
+
+func TestOverview_ExpiredLeaseIsNotHeld(t *testing.T) {
+	truncateJobs(t)
+	_, err := pool.Exec(context.Background(), `
+		INSERT INTO platform.leader_leases (job, holder, expires_at)
+		VALUES ('email_audit_cleanup', gen_random_uuid(), now() - interval '1 second')`)
+	require.NoError(t, err)
+
+	lease, ok := overview(t).Leases[keyEmailAuditCleanup]
+	require.True(t, ok)
+	require.False(t, lease.Held)
 }
 
 func TestWrite_ErrorTextKeepsWhatATextColumnCanHold(t *testing.T) {
