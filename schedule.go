@@ -121,7 +121,7 @@ func sameMonth(c, fired time.Time, loc *time.Location) bool {
 const settingsWakeEvery = 30 * time.Second
 
 // scheduleFor is the admin's override for key, or def when there is none.
-func (r *Recorder) scheduleFor(key Key, def Schedule) Schedule {
+func (r *recorder) scheduleFor(key Key, def Schedule) Schedule {
 	if r == nil {
 		return def
 	}
@@ -133,7 +133,7 @@ func (r *Recorder) scheduleFor(key Key, def Schedule) Schedule {
 	return def
 }
 
-func (r *Recorder) EveryFor(key Key, def time.Duration) time.Duration {
+func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
 	if r == nil {
 		return def
 	}
@@ -146,7 +146,7 @@ func (r *Recorder) EveryFor(key Key, def time.Duration) time.Duration {
 }
 
 // waitForInterval returns once the job's interval since `since` has passed, false when ctx ends.
-func (r *Recorder) waitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
+func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
 	c := r.clockOrSystem()
 	for {
 		due := since.Add(r.EveryFor(key, def))
@@ -164,7 +164,7 @@ func (r *Recorder) waitForInterval(ctx context.Context, key Key, def time.Durati
 // occurrence as lastFired and derive what the run covers from it, not from the wall clock: a wake
 // delayed past midnight still belongs to the day before. Only an occurrence that falls while it
 // waits fires; an earlier time set mid-wait is not caught up.
-func (r *Recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
+func (r *recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
 	c := r.clockOrSystem()
 	anchor := c.Now()
 	for {
@@ -183,7 +183,7 @@ func (r *Recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule
 
 // lastRunAt seeds a calendar job's lastFired when it takes over, so the same-day guard survives a
 // restart or a leadership handover. Zero when the job never ran or the read failed.
-func (r *Recorder) lastRunAt(ctx context.Context, key Key) time.Time {
+func (r *recorder) lastRunAt(ctx context.Context, key Key) time.Time {
 	if r == nil {
 		return time.Time{}
 	}
@@ -203,7 +203,7 @@ func sleep(ctx context.Context, c clock, d time.Duration) bool {
 	}
 }
 
-func (r *Recorder) clockOrSystem() clock {
+func (r *recorder) clockOrSystem() clock {
 	if r == nil {
 		return wallClock{}
 	}

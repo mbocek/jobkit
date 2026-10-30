@@ -23,9 +23,8 @@ type Cycle struct {
 type Job struct {
 	Key Key
 	Run func(ctx context.Context, cycle Cycle) Outcome
-	// Loop replaces Run for a job that keeps its own loop; it beats and checks its pause through
-	// Scheduler.Recorder.
-	Loop func(ctx context.Context)
+	// Loop replaces Run for a job that keeps its own loop; it beats and checks its pause through job.
+	Loop func(ctx context.Context, job LoopJob)
 	// RunAtStart runs an interval job at once in every leadership term instead of a whole interval later.
 	RunAtStart bool
 	// Poll is a fixed loop period that an admin's interval does not move; the job decides itself what is due.
@@ -46,7 +45,7 @@ type Config struct {
 type Scheduler struct {
 	reg     *registry
 	store   Store
-	rec     *Recorder
+	rec     *recorder
 	leaders LeaderProvider
 	log     *slog.Logger
 	jobs    []scheduledJob
@@ -75,9 +74,9 @@ func newScheduler(cfg Config, c clock) *Scheduler {
 	}
 }
 
-// Recorder is for a job that keeps its own loop, and for code that asks whether a job is paused.
-func (s *Scheduler) Recorder() *Recorder {
-	return s.rec
+// Paused answers from memory, so it is cheap enough to ask on every request.
+func (s *Scheduler) Paused(key Key) bool {
+	return s.rec.Paused(key)
 }
 
 // Register panics on a job the catalog does not know or whose fields contradict its schedule:
@@ -152,7 +151,7 @@ func (s *Scheduler) loop(ctx context.Context, sj scheduledJob) {
 	}
 	switch {
 	case sj.job.Loop != nil:
-		sj.job.Loop(ctx)
+		sj.job.Loop(ctx, LoopJob{key: key, rec: s.rec})
 	case sj.def.Schedule.Type == ScheduleDaily || sj.def.Schedule.Type == ScheduleMonthly:
 		s.calendarLoop(ctx, sj)
 	default:

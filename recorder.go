@@ -29,9 +29,8 @@ type beatMark struct {
 	failed bool
 }
 
-// Recorder is what a job that keeps its own loop reports to and reads its pause and schedule from.
-// A nil Recorder records nothing and is never paused; tests pass nil.
-type Recorder struct {
+// A nil recorder records nothing and is never paused.
+type recorder struct {
 	store Store
 	host  string
 	log   *slog.Logger
@@ -46,8 +45,8 @@ type Recorder struct {
 	settingsVersion uint64
 }
 
-func newRecorder(store Store, host string, log *slog.Logger, c clock) *Recorder {
-	return &Recorder{
+func newRecorder(store Store, host string, log *slog.Logger, c clock) *recorder {
+	return &recorder{
 		store:     store,
 		host:      host,
 		log:       log.With("component", "job_recorder"),
@@ -58,7 +57,7 @@ func newRecorder(store Store, host string, log *slog.Logger, c clock) *Recorder 
 	}
 }
 
-func (r *Recorder) Beat(ctx context.Context, key Key, err error) {
+func (r *recorder) Beat(ctx context.Context, key Key, err error) {
 	if r == nil {
 		return
 	}
@@ -78,15 +77,15 @@ func (r *Recorder) Beat(ctx context.Context, key Key, err error) {
 	r.rememberBeat(key, now, failed)
 }
 
-func (r *Recorder) recordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
+func (r *recorder) recordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
 	r.writeRun(ctx, key, startedAt, nil, err)
 }
 
-func (r *Recorder) recordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
+func (r *recorder) recordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
 	r.writeRun(ctx, key, startedAt, &items, err)
 }
 
-func (r *Recorder) writeRun(ctx context.Context, key Key, startedAt time.Time, items *int, err error) {
+func (r *recorder) writeRun(ctx context.Context, key Key, startedAt time.Time, items *int, err error) {
 	if r == nil {
 		return
 	}
@@ -120,14 +119,14 @@ func runStatusOf(ctx context.Context, err error) RunStatus {
 	return RunFailed
 }
 
-func (r *Recorder) beatDue(key Key, now time.Time, failed bool) bool {
+func (r *recorder) beatDue(key Key, now time.Time, failed bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	mark, ok := r.marks[key]
 	return !ok || now.Sub(mark.at) >= beatWriteEvery || mark.failed != failed
 }
 
-func (r *Recorder) rememberBeat(key Key, now time.Time, failed bool) {
+func (r *recorder) rememberBeat(key Key, now time.Time, failed bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.marks[key] = beatMark{at: now, failed: failed}

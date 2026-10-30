@@ -34,7 +34,7 @@ func newAdminHarness(t *testing.T) *adminHarness {
 }
 
 func (h *adminHarness) register(key jobs.Key) {
-	h.sched.Register(jobs.Job{Key: key, Loop: func(context.Context) {}})
+	h.sched.Register(jobs.Job{Key: key, Loop: func(context.Context, jobs.LoopJob) {}})
 }
 
 func (h *adminHarness) view(t *testing.T, key jobs.Key) jobs.JobView {

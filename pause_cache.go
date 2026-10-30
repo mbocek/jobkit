@@ -15,7 +15,7 @@ const (
 )
 
 // Paused is read at the top of every job cycle, so it answers from memory, never the database.
-func (r *Recorder) Paused(key Key) bool {
+func (r *recorder) Paused(key Key) bool {
 	if r == nil {
 		return false
 	}
@@ -25,7 +25,7 @@ func (r *Recorder) Paused(key Key) bool {
 }
 
 // setPaused applies a pause on this replica at once, without waiting for the next refresh.
-func (r *Recorder) setPaused(key Key, paused bool) {
+func (r *recorder) setPaused(key Key, paused bool) {
 	if r == nil {
 		return
 	}
@@ -46,7 +46,7 @@ func (r *Recorder) setPaused(key Key, paused bool) {
 
 // setSchedule applies a schedule override on this replica at once; nil returns the job to its
 // default.
-func (r *Recorder) setSchedule(key Key, s *Schedule) {
+func (r *recorder) setSchedule(key Key, s *Schedule) {
 	if r == nil {
 		return
 	}
@@ -65,7 +65,7 @@ func (r *Recorder) setSchedule(key Key, s *Schedule) {
 
 // refreshSettings keeps the last known pauses and schedules when the read fails: an unreachable
 // database must not resume every paused job.
-func (r *Recorder) refreshSettings(ctx context.Context) error {
+func (r *recorder) refreshSettings(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
@@ -99,7 +99,7 @@ func (r *Recorder) refreshSettings(ctx context.Context) error {
 
 // loadSettingsAtStartup retries because what it loads is what every job reads before its first
 // cycle, and an empty set would let a paused job run until the next refresh.
-func (r *Recorder) loadSettingsAtStartup(ctx context.Context) {
+func (r *recorder) loadSettingsAtStartup(ctx context.Context) {
 	if r == nil {
 		return
 	}
@@ -117,7 +117,7 @@ func (r *Recorder) loadSettingsAtStartup(ctx context.Context) {
 	r.log.Error("could not load job pauses and schedules at startup; defaults apply until the next refresh", "error", err)
 }
 
-func (r *Recorder) runSettingsRefresh(ctx context.Context) {
+func (r *recorder) runSettingsRefresh(ctx context.Context) {
 	if r == nil {
 		return
 	}
@@ -136,7 +136,7 @@ func (r *Recorder) runSettingsRefresh(ctx context.Context) {
 }
 
 // The maps handed in are never written again: setPaused replaces the map instead of editing it.
-func (r *Recorder) logPauseChanges(previous, current map[Key]bool) {
+func (r *recorder) logPauseChanges(previous, current map[Key]bool) {
 	for key := range current {
 		if !previous[key] {
 			r.log.Info("background job paused", "job", string(key))

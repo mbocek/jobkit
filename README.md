@@ -9,7 +9,7 @@ two extension points, `Store` and `LeaderProvider`, with Postgres implementation
 
 | Package | What it is |
 |---------|------------|
-| `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, the `Recorder` for jobs with their own loop, the `Store` and `LeaderProvider` interfaces |
+| `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, `LoopJob` for jobs with their own loop, the `Store` and `LeaderProvider` interfaces |
 | `jobs/pgstore` | `Store` on Postgres (`platform.job_*` tables) and `EnsureSchema` |
 | `jobs/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
 | `jobs/memstore` | `Store` in memory, for tests and a single process |
@@ -83,22 +83,22 @@ jobs.Job{
   the last run is read back from the store.
 
 A job that keeps its own loop (its own back-off, several workers per replica) registers `Loop`
-instead of `Run`. It reports through `scheduler.Recorder()`:
+instead of `Run`. It gets a `LoopJob` bound to its key:
 
 ```go
-rec := scheduler.Recorder()
-scheduler.Register(jobs.Job{Key: "outbox", Loop: func(ctx context.Context) {
+scheduler.Register(jobs.Job{Key: "outbox", Loop: func(ctx context.Context, job jobs.LoopJob) {
 	for ctx.Err() == nil {
-		rec.Beat(ctx, "outbox", err) // written at most once a minute, at once when err flips
-		if rec.Paused("outbox") { ... }
-		every := rec.EveryFor("outbox", time.Second)
+		job.Beat(ctx, err) // written at most once a minute, at once when err flips
+		if job.Paused() { ... }
+		every := job.Every(time.Second)
 		...
 	}
 }})
 ```
 
-`Paused` and `EveryFor` answer from memory, so they are cheap enough to ask every
-cycle. A nil `*Recorder` records nothing and is never paused, which is what a unit test passes.
+`Paused` and `Every` answer from memory, so they are cheap enough to ask every cycle. The zero
+`LoopJob` records nothing and is never paused, which is what a unit test of the loop passes.
+Code outside a job that needs to know whether one is paused asks `scheduler.Paused(key)`.
 
 ## Admin
 

@@ -8,6 +8,14 @@ import (
 
 // The black-box tests in jobs_test reach the scheduler's own machinery through these.
 
+type (
+	Recorder      = recorder
+	Clock         = clock
+	Registry      = registry
+	RegisteredJob = registeredJob
+	SingleLeader  = singleLeader
+)
+
 var NextCalendarRun = nextCalendarRun
 
 func (r *Recorder) WaitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
@@ -35,13 +43,6 @@ func (r *Recorder) RecordRunItems(ctx context.Context, key Key, startedAt time.T
 }
 
 var HealthOf = healthOf
-
-type (
-	Clock         = clock
-	Registry      = registry
-	RegisteredJob = registeredJob
-	SingleLeader  = singleLeader
-)
 
 var (
 	ValidateSchedule     = validateSchedule
@@ -116,4 +117,8 @@ func (r *Recorder) SetSchedule(key Key, s *Schedule) {
 
 func (r *Recorder) ScheduleFor(key Key, def Schedule) Schedule {
 	return r.scheduleFor(key, def)
+}
+
+func (s *Scheduler) Recorder() *Recorder {
+	return s.rec
 }

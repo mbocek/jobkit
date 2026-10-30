@@ -325,7 +325,7 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 		"a working-days job without a Poll")
 	require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller}) }, "neither Run nor Loop")
 	require.Panics(t, func() {
-		h.sched.Register(jobs.Job{Key: schedPoller, Run: noop, Loop: func(context.Context) {}})
+		h.sched.Register(jobs.Job{Key: schedPoller, Run: noop, Loop: func(context.Context, jobs.LoopJob) {}})
 	}, "both Run and Loop")
 }
 
@@ -333,12 +333,33 @@ func TestScheduler_LoopJobRunsItsOwnLoopAfterTheSettingsLoad(t *testing.T) {
 	h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 	h.store.pause(schedShift)
 	pausedAtStart := make(chan bool, 1)
-	h.sched.Register(jobs.Job{Key: schedShift, Loop: func(context.Context) {
-		pausedAtStart <- h.rec.Paused(schedShift)
+	h.sched.Register(jobs.Job{Key: schedShift, Loop: func(_ context.Context, job jobs.LoopJob) {
+		pausedAtStart <- job.Paused()
 	}})
 	h.start(t)
 
 	require.True(t, <-pausedAtStart, "the loop reads the stored pause from its very first iteration")
+}
+
+func TestScheduler_LoopJobBeatsUnderItsOwnKey(t *testing.T) {
+	h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+	h.sched.Register(jobs.Job{Key: schedShift, Loop: func(ctx context.Context, job jobs.LoopJob) {
+		job.Beat(ctx, nil)
+	}})
+	h.start(t)
+
+	require.Eventually(t, func() bool { beats, _ := h.store.snapshot(); return len(beats) == 1 }, 2*time.Second, time.Millisecond)
+	beats, _ := h.store.snapshot()
+	require.Equal(t, schedShift, beats[0].Job)
+}
+
+func TestLoopJob_ZeroValueRecordsNothingAndIsNeverPaused(t *testing.T) {
+	var job jobs.LoopJob
+
+	job.Beat(t.Context(), nil)
+
+	require.False(t, job.Paused())
+	require.Equal(t, time.Minute, job.Every(time.Minute))
 }
 
 func TestScheduler_StopsWhenTheContextEnds(t *testing.T) {
