@@ -12,16 +12,14 @@ import (
 )
 
 // A process that runs one cleanup job: a catalog entry, a store, the scheduler, and one Register.
-// With pgstore and pgleader in place of memstore and SingleLeader the same code runs a fleet.
+// With pgstore as the Store and a pgleader provider as Leaders the same code runs a fleet.
 func Example() {
 	const cleanup jobs.Key = "cleanup"
 	catalog := []jobs.Definition{
 		{Key: cleanup, Kind: jobs.KindRun, Schedule: jobs.Every(time.Hour), MaxSilence: 3 * time.Hour},
 	}
-	log := slog.New(slog.DiscardHandler)
 	store := memstore.New(catalog)
-	recorder := jobs.NewRecorder(store, "host-1", log)
-	scheduler := jobs.NewScheduler(jobs.NewRegistry(catalog), recorder, jobs.SingleLeader{}, log)
+	scheduler := jobs.New(jobs.Config{Catalog: catalog, Store: store, Host: "host-1", Log: slog.New(slog.DiscardHandler)})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	ran := make(chan struct{})

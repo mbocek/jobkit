@@ -29,12 +29,13 @@ type beatMark struct {
 	failed bool
 }
 
-// A nil Recorder records nothing; tests pass nil.
+// Recorder is what a job that keeps its own loop reports to and reads its pause and schedule from.
+// A nil Recorder records nothing and is never paused; tests pass nil.
 type Recorder struct {
 	store Store
 	host  string
 	log   *slog.Logger
-	clock Clock
+	clock clock
 
 	mu    sync.Mutex
 	marks map[Key]beatMark
@@ -45,26 +46,16 @@ type Recorder struct {
 	settingsVersion uint64
 }
 
-type Option func(*Recorder)
-
-func WithClock(c Clock) Option {
-	return func(r *Recorder) { r.clock = c }
-}
-
-func NewRecorder(store Store, host string, log *slog.Logger, opts ...Option) *Recorder {
-	r := &Recorder{
+func newRecorder(store Store, host string, log *slog.Logger, c clock) *Recorder {
+	return &Recorder{
 		store:     store,
 		host:      host,
 		log:       log.With("component", "job_recorder"),
-		clock:     SystemClock(),
+		clock:     c,
 		marks:     map[Key]beatMark{},
 		paused:    map[Key]bool{},
 		schedules: map[Key]Schedule{},
 	}
-	for _, opt := range opts {
-		opt(r)
-	}
-	return r
 }
 
 func (r *Recorder) Beat(ctx context.Context, key Key, err error) {
@@ -103,7 +94,7 @@ func (r *Recorder) writeRun(ctx context.Context, key Key, startedAt time.Time, i
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runWriteTimeout)
 	defer cancel()
 	now := r.clock.Now()
-	run := RunRecord{
+	run := Run{
 		Job:        key,
 		StartedAt:  startedAt,
 		FinishedAt: now,

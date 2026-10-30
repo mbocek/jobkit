@@ -18,6 +18,9 @@ type Job struct {
 	Key Key
 	// at is the calendar occurrence the run is for; zero for an interval job.
 	Run func(ctx context.Context, at time.Time) Outcome
+	// Loop replaces Run for a job that keeps its own loop; it beats and checks its pause through
+	// Scheduler.Recorder.
+	Loop func(ctx context.Context)
 	// RunAtStart runs an interval job at once in every leadership term instead of a whole interval later.
 	RunAtStart bool
 	// Poll is a fixed loop period that an admin's interval does not move; the job decides itself what is due.
@@ -27,8 +30,17 @@ type Job struct {
 	MaxSilence time.Duration // zero keeps the catalog's silence budget
 }
 
+type Config struct {
+	Catalog []Definition
+	Store   Store
+	Leaders LeaderProvider // nil runs every leader-elected job in this process
+	Host    string
+	Log     *slog.Logger
+}
+
 type Scheduler struct {
-	reg     *Registry
+	reg     *registry
+	store   Store
 	rec     *Recorder
 	leaders LeaderProvider
 	log     *slog.Logger
@@ -40,18 +52,38 @@ type scheduledJob struct {
 	def Definition // Schedule and MaxSilence already replaced by the job's
 }
 
-func NewScheduler(reg *Registry, rec *Recorder, leaders LeaderProvider, log *slog.Logger) *Scheduler {
-	log = log.With("component", "job_scheduler")
-	return &Scheduler{reg: reg, rec: rec, leaders: leaders, log: log}
+func New(cfg Config) *Scheduler {
+	return newScheduler(cfg, wallClock{})
 }
 
+func newScheduler(cfg Config, c clock) *Scheduler {
+	leaders := cfg.Leaders
+	if leaders == nil {
+		leaders = singleLeader{}
+	}
+	return &Scheduler{
+		reg:     newRegistry(cfg.Catalog),
+		store:   cfg.Store,
+		rec:     newRecorder(cfg.Store, cfg.Host, cfg.Log, c),
+		leaders: leaders,
+		log:     cfg.Log.With("component", "job_scheduler"),
+	}
+}
+
+// Recorder is for a job that keeps its own loop, and for code that asks whether a job is paused.
+func (s *Scheduler) Recorder() *Recorder {
+	return s.rec
+}
+
+// Register panics on a job the catalog does not know or whose fields contradict its schedule:
+// that is a wiring bug caught at startup.
 func (s *Scheduler) Register(job Job) {
-	def, ok := s.reg.DefinitionOf(job.Key)
+	def, ok := s.reg.definitionOf(job.Key)
 	if !ok {
 		panic(fmt.Sprintf("jobs: %q is not in the catalog", job.Key))
 	}
-	if job.Run == nil {
-		panic(fmt.Sprintf("jobs: %q has no Run", job.Key))
+	if (job.Run == nil) == (job.Loop == nil) {
+		panic(fmt.Sprintf("jobs: %q needs exactly one of Run and Loop", job.Key))
 	}
 	if job.MaxSilence < 0 {
 		panic(fmt.Sprintf("jobs: %q has a negative MaxSilence", job.Key))
@@ -59,9 +91,20 @@ func (s *Scheduler) Register(job Job) {
 	if job.Schedule != nil {
 		def.Schedule = *job.Schedule
 	}
-	switch def.Schedule.Type {
+	if job.Run != nil {
+		validateRunJob(job, def.Schedule)
+	}
+	if job.MaxSilence > 0 {
+		def.MaxSilence = job.MaxSilence
+	}
+	s.reg.markStarted(def)
+	s.jobs = append(s.jobs, scheduledJob{job: job, def: def})
+}
+
+func validateRunJob(job Job, schedule Schedule) {
+	switch schedule.Type {
 	case ScheduleInterval:
-		if job.Poll < 0 || (job.Poll == 0 && def.Schedule.EverySeconds <= 0) {
+		if job.Poll < 0 || (job.Poll == 0 && schedule.EverySeconds <= 0) {
 			panic(fmt.Sprintf("jobs: %q has no positive interval", job.Key))
 		}
 	case ScheduleDaily, ScheduleMonthly:
@@ -70,23 +113,18 @@ func (s *Scheduler) Register(job Job) {
 		}
 	case ScheduleWorkingDays, SchedulePerTenant:
 		if job.Poll <= 0 {
-			panic(fmt.Sprintf("jobs: %q needs a Poll: it decides itself when a %s schedule is due", job.Key, def.Schedule.Type))
+			panic(fmt.Sprintf("jobs: %q needs a Poll: it decides itself when a %s schedule is due", job.Key, schedule.Type))
 		}
 	default:
-		panic(fmt.Sprintf("jobs: %q keeps its own loop: %s schedules are not supported", job.Key, def.Schedule.Type))
+		panic(fmt.Sprintf("jobs: %q keeps its own loop: %s schedules are not supported", job.Key, schedule.Type))
 	}
-	if job.MaxSilence > 0 {
-		def.MaxSilence = job.MaxSilence
-	}
-	if job.Schedule != nil || job.MaxSilence > 0 {
-		s.reg.MarkStartedWith(job.Key, def.Schedule, def.MaxSilence)
-	} else {
-		s.reg.MarkStarted(job.Key)
-	}
-	s.jobs = append(s.jobs, scheduledJob{job: job, def: def})
 }
 
+// Start loads the pauses and schedule overrides before any job runs, so a paused job gets no cycle
+// in after a restart, then hands spawn their refresh and every registered job.
 func (s *Scheduler) Start(ctx context.Context, spawn func(func())) {
+	s.rec.loadSettingsAtStartup(ctx)
+	spawn(func() { s.rec.runSettingsRefresh(ctx) })
 	for _, sj := range s.jobs {
 		spawn(func() { s.run(ctx, sj) })
 	}
@@ -107,8 +145,10 @@ func (s *Scheduler) loop(ctx context.Context, sj scheduledJob) {
 	if sj.job.OnStart != nil {
 		sj.job.OnStart(ctx)
 	}
-	switch sj.def.Schedule.Type {
-	case ScheduleDaily, ScheduleMonthly:
+	switch {
+	case sj.job.Loop != nil:
+		sj.job.Loop(ctx)
+	case sj.def.Schedule.Type == ScheduleDaily || sj.def.Schedule.Type == ScheduleMonthly:
 		s.calendarLoop(ctx, sj)
 	default:
 		s.intervalLoop(ctx, sj)
@@ -139,7 +179,7 @@ func (s *Scheduler) cycleUnlessPaused(ctx context.Context, sj scheduledJob) {
 	s.runCycle(ctx, sj, time.Time{})
 }
 
-func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, c Clock, since time.Time) bool {
+func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, c clock, since time.Time) bool {
 	key := sj.job.Key
 	if sj.job.Poll > 0 {
 		return waitUntil(ctx, c, since.Add(sj.job.Poll))
@@ -147,7 +187,7 @@ func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, c Clock, 
 	return s.rec.waitForInterval(ctx, key, time.Duration(sj.def.Schedule.EverySeconds)*time.Second, since)
 }
 
-func waitUntil(ctx context.Context, c Clock, due time.Time) bool {
+func waitUntil(ctx context.Context, c clock, due time.Time) bool {
 	for {
 		wait := due.Sub(c.Now())
 		if wait <= 0 {

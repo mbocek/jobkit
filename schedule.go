@@ -12,9 +12,9 @@ var (
 	ErrScheduleInvalid     = errors.New("jobs: schedule out of range for this job")
 )
 
-// MaxSilenceFor stretches the job's silence budget in proportion to an interval longer than its
+// maxSilenceFor stretches the job's silence budget in proportion to an interval longer than its
 // default. A job whose heartbeat does not follow its interval keeps its budget.
-func MaxSilenceFor(def Definition, s Schedule) time.Duration {
+func maxSilenceFor(def Definition, s Schedule) time.Duration {
 	if def.FixedSilence || s.Type != ScheduleInterval || def.Schedule.EverySeconds <= 0 ||
 		s.EverySeconds <= def.Schedule.EverySeconds {
 		return def.MaxSilence
@@ -22,9 +22,9 @@ func MaxSilenceFor(def Definition, s Schedule) time.Duration {
 	return def.MaxSilence * time.Duration(s.EverySeconds) / time.Duration(def.Schedule.EverySeconds)
 }
 
-// ValidateSchedule returns the override as it is stored: the job's own type, calendar times in the
+// validateSchedule returns the override as it is stored: the job's own type, calendar times in the
 // zone of the job's default schedule, every field outside that type zeroed.
-func ValidateSchedule(def Definition, in Schedule) (Schedule, error) {
+func validateSchedule(def Definition, in Schedule) (Schedule, error) {
 	if !def.Editable {
 		return Schedule{}, ErrScheduleNotEditable
 	}
@@ -194,7 +194,7 @@ func (r *Recorder) lastRunAt(ctx context.Context, key Key) time.Time {
 	return last
 }
 
-func sleep(ctx context.Context, c Clock, d time.Duration) bool {
+func sleep(ctx context.Context, c clock, d time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false
@@ -203,9 +203,9 @@ func sleep(ctx context.Context, c Clock, d time.Duration) bool {
 	}
 }
 
-func (r *Recorder) clockOrSystem() Clock {
+func (r *Recorder) clockOrSystem() clock {
 	if r == nil {
-		return SystemClock()
+		return wallClock{}
 	}
 	return r.clock
 }

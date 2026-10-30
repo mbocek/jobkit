@@ -1,13 +1,11 @@
 package jobs
 
 import (
-	"fmt"
 	"slices"
 	"sync"
-	"time"
 )
 
-type Registry struct {
+type registry struct {
 	defs  []Definition
 	byKey map[Key]Definition
 
@@ -15,13 +13,13 @@ type Registry struct {
 	started map[Key]Definition
 }
 
-type RegisteredJob struct {
+type registeredJob struct {
 	Definition Definition
 	Started    bool
 }
 
-func NewRegistry(defs []Definition) *Registry {
-	r := &Registry{
+func newRegistry(defs []Definition) *registry {
+	r := &registry{
 		defs:    slices.Clone(defs),
 		byKey:   make(map[Key]Definition, len(defs)),
 		started: map[Key]Definition{},
@@ -32,48 +30,28 @@ func NewRegistry(defs []Definition) *Registry {
 	return r
 }
 
-func (r *Registry) MarkStarted(key Key) {
-	r.mark(key, nil, 0)
-}
-
-func (r *Registry) MarkStartedWith(key Key, s Schedule, maxSilence time.Duration) {
-	r.mark(key, &s, maxSilence)
-}
-
-func (r *Registry) mark(key Key, schedule *Schedule, maxSilence time.Duration) {
-	def, ok := r.byKey[key]
-	if !ok {
-		panic(fmt.Sprintf("jobs: %q is not in the catalog", key))
-	}
-	if schedule != nil {
-		def.Schedule = *schedule
-		def.MaxSilence = maxSilence
-	}
+// markStarted takes def as the job runs, its own Schedule and MaxSilence in place of the catalog's.
+func (r *registry) markStarted(def Definition) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.started[key] = def
+	r.started[def.Key] = def
 }
 
-func (r *Registry) Jobs() []RegisteredJob {
+func (r *registry) jobs() []registeredJob {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	listed := make([]RegisteredJob, 0, len(r.defs))
+	listed := make([]registeredJob, 0, len(r.defs))
 	for _, def := range r.defs {
 		if started, ok := r.started[def.Key]; ok {
-			listed = append(listed, RegisteredJob{Definition: started, Started: true})
+			listed = append(listed, registeredJob{Definition: started, Started: true})
 			continue
 		}
-		listed = append(listed, RegisteredJob{Definition: def})
+		listed = append(listed, registeredJob{Definition: def})
 	}
 	return listed
 }
 
-func (r *Registry) Known(key Key) bool {
-	_, ok := r.byKey[key]
-	return ok
-}
-
-func (r *Registry) DefinitionOf(key Key) (Definition, bool) {
+func (r *registry) definitionOf(key Key) (Definition, bool) {
 	def, ok := r.byKey[key]
 	return def, ok
 }

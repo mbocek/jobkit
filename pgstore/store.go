@@ -51,7 +51,7 @@ func (s *Store) WriteBeat(ctx context.Context, b jobs.Beat) error {
 	return upsertStatus(ctx, s.pool, b.Job, b.At, b.Host, b.Failed, b.Error)
 }
 
-func (s *Store) WriteRun(ctx context.Context, run jobs.RunRecord, retention time.Duration) error {
+func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Duration) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err

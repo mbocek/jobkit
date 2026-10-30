@@ -10,15 +10,11 @@ import (
 
 // Pausing a paused job replaces its reason.
 func (s *Store) Pause(ctx context.Context, key jobs.Key, reason string, by uuid.UUID) error {
-	reason, err := jobs.NormalizePauseReason(reason)
-	if err != nil {
-		return err
-	}
 	var byPtr *uuid.UUID
 	if by != uuid.Nil {
 		byPtr = &by
 	}
-	_, err = s.pool.Exec(ctx, `
+	_, err := s.pool.Exec(ctx, `
 		INSERT INTO platform.job_pauses (job, reason, paused_by, paused_at)
 		VALUES ($1, $2, $3, now())
 		ON CONFLICT (job) DO UPDATE SET reason = $2, paused_by = $3, paused_at = now()`,

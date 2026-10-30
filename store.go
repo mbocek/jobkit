@@ -17,13 +17,13 @@ type Status struct {
 }
 
 type Run struct {
-	ID         int64
+	ID         int64 // assigned by the store; zero in a run handed to WriteRun
 	Job        Key
 	StartedAt  time.Time
 	FinishedAt time.Time
 	Status     RunStatus
 	Items      *int
-	Error      string
+	Error      string // truncated before WriteRun
 	Host       string
 }
 
@@ -54,20 +54,13 @@ type Beat struct {
 	Error  string // already truncated
 }
 
-type RunRecord struct {
-	Job        Key
-	StartedAt  time.Time
-	FinishedAt time.Time
-	Status     RunStatus
-	Items      *int
-	Error      string // already truncated
-	Host       string
-}
-
+// Store keeps the record of every job and the admin's pauses and schedule overrides. A pause
+// reason and a schedule arrive already validated. storetest.Run is the contract an implementation
+// must pass.
 type Store interface {
 	WriteBeat(ctx context.Context, b Beat) error
 	// WriteRun stores the run, upserts the job's status and drops its runs older than retention, atomically.
-	WriteRun(ctx context.Context, run RunRecord, retention time.Duration) error
+	WriteRun(ctx context.Context, run Run, retention time.Duration) error
 	// LastRunAt is zero when the job never finished a run other than an interrupted one.
 	LastRunAt(ctx context.Context, key Key) (time.Time, error)
 	PausedKeys(ctx context.Context) (map[Key]bool, error)

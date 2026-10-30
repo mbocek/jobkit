@@ -1,0 +1,218 @@
+package jobs_test
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"edumeal-api/pkg/jobs"
+	"edumeal-api/pkg/jobs/memstore"
+)
+
+type adminHarness struct {
+	clock *fakeClock
+	sched *jobs.Scheduler
+	rec   *jobs.Recorder
+}
+
+func newAdminHarness(t *testing.T) *adminHarness {
+	t.Helper()
+	clock := &fakeClock{now: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)}
+	sched := jobs.NewWithClock(jobs.Config{
+		Catalog: testDefinitions(),
+		Store:   memstore.New(testDefinitions()),
+		Host:    "test",
+		Log:     slog.New(slog.DiscardHandler),
+	}, clock)
+	return &adminHarness{clock: clock, sched: sched, rec: sched.Recorder()}
+}
+
+func (h *adminHarness) register(key jobs.Key) {
+	h.sched.Register(jobs.Job{Key: key, Loop: func(context.Context) {}})
+}
+
+func (h *adminHarness) view(t *testing.T, key jobs.Key) jobs.JobView {
+	t.Helper()
+	views, err := h.sched.Overview(t.Context(), 10)
+	require.NoError(t, err)
+	for _, v := range views {
+		if v.Definition.Key == key {
+			return v
+		}
+	}
+	t.Fatalf("%s is not in the overview", key)
+	return jobs.JobView{}
+}
+
+func TestScheduler_RefusesAJobOutsideTheCatalog(t *testing.T) {
+	h := newAdminHarness(t)
+	ctx := t.Context()
+	unknown := jobs.Key("nope")
+
+	_, err := h.sched.Pause(ctx, unknown, "maintenance", uuid.Nil)
+	require.ErrorIs(t, err, jobs.ErrUnknownJob)
+	_, err = h.sched.Resume(ctx, unknown)
+	require.ErrorIs(t, err, jobs.ErrUnknownJob)
+	_, err = h.sched.SetSchedule(ctx, unknown, jobs.Every(time.Minute), uuid.Nil)
+	require.ErrorIs(t, err, jobs.ErrUnknownJob)
+	_, err = h.sched.ResetSchedule(ctx, unknown)
+	require.ErrorIs(t, err, jobs.ErrUnknownJob)
+}
+
+func TestScheduler_PauseTakesEffectOnThisReplicaAtOnce(t *testing.T) {
+	h := newAdminHarness(t)
+	by := uuid.New()
+
+	reason, err := h.sched.Pause(t.Context(), testInterval, "  bank outage  ", by)
+
+	require.NoError(t, err)
+	require.Equal(t, "bank outage", reason, "the reason comes back as it was stored")
+	require.True(t, h.rec.Paused(testInterval), "without waiting for the settings refresh")
+	pause := h.view(t, testInterval).Pause
+	require.NotNil(t, pause)
+	require.Equal(t, by, pause.PausedBy)
+}
+
+func TestScheduler_PauseRefusesAnUnusableReasonAndChangesNothing(t *testing.T) {
+	h := newAdminHarness(t)
+	cases := map[string]struct {
+		reason string
+		want   error
+	}{
+		"blank":             {"   ", jobs.ErrReasonRequired},
+		"too long":          {strings.Repeat("č", jobs.MaxPauseReasonLen+1), jobs.ErrReasonTooLong},
+		"control character": {"bad\x00reason", jobs.ErrReasonInvalid},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := h.sched.Pause(t.Context(), testInterval, tc.reason, uuid.Nil)
+
+			require.ErrorIs(t, err, tc.want)
+			require.False(t, h.rec.Paused(testInterval))
+			require.Nil(t, h.view(t, testInterval).Pause)
+		})
+	}
+}
+
+func TestScheduler_ResumeReportsWhetherTheJobWasPaused(t *testing.T) {
+	h := newAdminHarness(t)
+	ctx := t.Context()
+	_, err := h.sched.Pause(ctx, testInterval, "maintenance", uuid.Nil)
+	require.NoError(t, err)
+
+	wasPaused, err := h.sched.Resume(ctx, testInterval)
+	require.NoError(t, err)
+	require.True(t, wasPaused)
+	require.False(t, h.rec.Paused(testInterval))
+
+	wasPaused, err = h.sched.Resume(ctx, testInterval)
+	require.NoError(t, err)
+	require.False(t, wasPaused)
+}
+
+func TestScheduler_SetScheduleStoresTheValidatedOverrideAndAppliesIt(t *testing.T) {
+	h := newAdminHarness(t)
+
+	stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobs.Schedule{Hour: 5, Minute: 15, Zone: "UTC"}, uuid.Nil)
+
+	require.NoError(t, err)
+	require.Equal(t, jobs.Daily(5, 15, "Europe/Berlin"), stored, "the zone stays the job's own")
+	require.Equal(t, stored, h.rec.ScheduleFor(testDaily, jobs.Daily(4, 0, "Europe/Berlin")))
+	view := h.view(t, testDaily)
+	require.True(t, view.ScheduleOverridden)
+	require.Equal(t, stored, view.Schedule)
+	require.Equal(t, jobs.Daily(4, 0, "Europe/Berlin"), view.Definition.Schedule, "the default stays readable")
+}
+
+func TestScheduler_SetScheduleOutOfRangeChangesNothing(t *testing.T) {
+	h := newAdminHarness(t)
+
+	_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.Every(2*time.Hour), uuid.Nil)
+
+	require.ErrorIs(t, err, jobs.ErrScheduleInvalid)
+	require.False(t, h.view(t, testInterval).ScheduleOverridden)
+}
+
+func TestScheduler_ResetScheduleReturnsTheJobToItsDefault(t *testing.T) {
+	h := newAdminHarness(t)
+	ctx := t.Context()
+	_, err := h.sched.SetSchedule(ctx, testInterval, jobs.Every(10*time.Minute), uuid.Nil)
+	require.NoError(t, err)
+
+	removed, err := h.sched.ResetSchedule(ctx, testInterval)
+
+	require.NoError(t, err)
+	require.True(t, removed)
+	require.Equal(t, time.Minute, h.rec.EveryFor(testInterval, time.Minute))
+	require.False(t, h.view(t, testInterval).ScheduleOverridden)
+}
+
+func TestScheduler_OverviewListsTheCatalogInOrderStartedOrNot(t *testing.T) {
+	h := newAdminHarness(t)
+	h.register(testInterval)
+
+	views, err := h.sched.Overview(t.Context(), 10)
+
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	require.Equal(t, testDaily, views[0].Definition.Key)
+	require.False(t, views[0].Started)
+	require.Equal(t, jobs.HealthNotStarted, views[0].Health)
+	require.Equal(t, testInterval, views[1].Definition.Key)
+	require.Equal(t, jobs.HealthNever, views[1].Health)
+}
+
+func TestScheduler_OverviewOverrideStretchesTheSilenceBudget(t *testing.T) {
+	h := newAdminHarness(t)
+	h.register(testInterval)
+	_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.Every(10*time.Minute), uuid.Nil)
+	require.NoError(t, err)
+	h.rec.Beat(t.Context(), testInterval, nil)
+
+	h.clock.Advance(20 * time.Minute)
+	view := h.view(t, testInterval)
+
+	require.Equal(t, 50*time.Minute, view.MaxSilence, "10x the interval, 10x the 5 min budget")
+	require.Equal(t, jobs.HealthOK, view.Health, "silent for 20 min is within the stretched budget")
+}
+
+func TestScheduler_OverviewPausedOverridesStale(t *testing.T) {
+	h := newAdminHarness(t)
+	h.register(testInterval)
+	h.rec.Beat(t.Context(), testInterval, nil)
+	_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", uuid.Nil)
+	require.NoError(t, err)
+
+	h.clock.Advance(time.Hour)
+
+	require.Equal(t, jobs.HealthPaused, h.view(t, testInterval).Health, "a paused job is silent on purpose")
+}
+
+func TestScheduler_OverviewNotStartedWinsOverPaused(t *testing.T) {
+	h := newAdminHarness(t)
+	_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", uuid.Nil)
+	require.NoError(t, err)
+
+	view := h.view(t, testInterval)
+
+	require.NotNil(t, view.Pause)
+	require.Equal(t, jobs.HealthNotStarted, view.Health, "this replica does not run the job at all")
+}
+
+func TestScheduler_OverviewCarriesStatusRunsAndHealthOfAFailedRun(t *testing.T) {
+	h := newAdminHarness(t)
+	h.register(testDaily)
+	h.rec.RecordRun(t.Context(), testDaily, h.clock.Now(), context.DeadlineExceeded)
+
+	view := h.view(t, testDaily)
+
+	require.NotNil(t, view.Status)
+	require.Len(t, view.Runs, 1)
+	require.Equal(t, jobs.RunFailed, view.Runs[0].Status)
+	require.Equal(t, jobs.HealthFailing, view.Health)
+}

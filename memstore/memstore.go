@@ -46,7 +46,7 @@ func (s *Store) WriteBeat(_ context.Context, b jobs.Beat) error {
 	return nil
 }
 
-func (s *Store) WriteRun(_ context.Context, run jobs.RunRecord, retention time.Duration) error {
+func (s *Store) WriteRun(_ context.Context, run jobs.Run, retention time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nextID++
@@ -140,10 +140,6 @@ func (s *Store) Overview(_ context.Context, runsPerJob int) (jobs.Overview, erro
 }
 
 func (s *Store) Pause(_ context.Context, key jobs.Key, reason string, by uuid.UUID) error {
-	reason, err := jobs.NormalizePauseReason(reason)
-	if err != nil {
-		return err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pauses[key] = jobs.Pause{Reason: reason, PausedBy: by, PausedAt: time.Now()}

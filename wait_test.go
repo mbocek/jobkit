@@ -67,9 +67,9 @@ func (c *fakeClock) awaitSleeper(t *testing.T) {
 // nopStore satisfies jobs.Store without a database.
 type nopStore struct{}
 
-func (nopStore) WriteBeat(context.Context, jobs.Beat) error                    { return nil }
-func (nopStore) WriteRun(context.Context, jobs.RunRecord, time.Duration) error { return nil }
-func (nopStore) LastRunAt(context.Context, jobs.Key) (time.Time, error)        { return time.Time{}, nil }
+func (nopStore) WriteBeat(context.Context, jobs.Beat) error              { return nil }
+func (nopStore) WriteRun(context.Context, jobs.Run, time.Duration) error { return nil }
+func (nopStore) LastRunAt(context.Context, jobs.Key) (time.Time, error)  { return time.Time{}, nil }
 func (nopStore) PausedKeys(context.Context) (map[jobs.Key]bool, error) {
 	return map[jobs.Key]bool{}, nil
 }

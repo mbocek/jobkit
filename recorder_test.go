@@ -117,7 +117,7 @@ func TestRecordRun_KeepsNinetyDaysOfRuns(t *testing.T) {
 		age  time.Duration
 	}{{"old", 91 * 24 * time.Hour}, {"kept", 89 * 24 * time.Hour}} {
 		at := clock.Now().Add(-seed.age)
-		require.NoError(t, store.WriteRun(ctx, jobs.RunRecord{
+		require.NoError(t, store.WriteRun(ctx, jobs.Run{
 			Job: recCleanup, StartedAt: at, FinishedAt: at, Status: jobs.RunOK, Host: seed.host,
 		}, 1000*24*time.Hour))
 	}
@@ -295,8 +295,8 @@ func TestRecorder_LastRunAtSeedsTheSameDayGuard(t *testing.T) {
 
 	ok := clock.Now().Add(-2 * time.Hour)
 	interrupted := clock.Now().Add(-time.Hour)
-	require.NoError(t, store.WriteRun(ctx, jobs.RunRecord{Job: recDigest, StartedAt: ok, FinishedAt: ok, Status: jobs.RunOK, Host: "a"}, 90*24*time.Hour))
-	require.NoError(t, store.WriteRun(ctx, jobs.RunRecord{Job: recDigest, StartedAt: interrupted, FinishedAt: interrupted, Status: jobs.RunInterrupted, Host: "a"}, 90*24*time.Hour))
+	require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: ok, FinishedAt: ok, Status: jobs.RunOK, Host: "a"}, 90*24*time.Hour))
+	require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: interrupted, FinishedAt: interrupted, Status: jobs.RunInterrupted, Host: "a"}, 90*24*time.Hour))
 
 	require.Equal(t, ok, rec.LastRunAt(ctx, recDigest),
 		"an interrupted run did not do the work and must not block a re-run today")

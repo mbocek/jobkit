@@ -14,14 +14,14 @@ var (
 	ErrReasonInvalid  = errors.New("jobs: pause reason contains control characters")
 )
 
-const MaxPauseReasonLen = 500
+const maxPauseReasonLen = 500
 
-func NormalizePauseReason(reason string) (string, error) {
+func normalizePauseReason(reason string) (string, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return "", ErrReasonRequired
 	}
-	if utf8.RuneCountInString(reason) > MaxPauseReasonLen {
+	if utf8.RuneCountInString(reason) > maxPauseReasonLen {
 		return "", ErrReasonTooLong
 	}
 	if strings.ContainsFunc(reason, unicode.IsControl) {

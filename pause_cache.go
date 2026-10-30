@@ -24,8 +24,8 @@ func (r *Recorder) Paused(key Key) bool {
 	return r.paused[key]
 }
 
-// SetPaused applies a pause on this replica at once, without waiting for the next refresh.
-func (r *Recorder) SetPaused(key Key, paused bool) {
+// setPaused applies a pause on this replica at once, without waiting for the next refresh.
+func (r *Recorder) setPaused(key Key, paused bool) {
 	if r == nil {
 		return
 	}
@@ -44,9 +44,9 @@ func (r *Recorder) SetPaused(key Key, paused bool) {
 	r.settingsVersion++
 }
 
-// SetSchedule applies a schedule override on this replica at once; nil returns the job to its
+// setSchedule applies a schedule override on this replica at once; nil returns the job to its
 // default.
-func (r *Recorder) SetSchedule(key Key, s *Schedule) {
+func (r *Recorder) setSchedule(key Key, s *Schedule) {
 	if r == nil {
 		return
 	}
@@ -83,7 +83,7 @@ func (r *Recorder) refreshSettings(ctx context.Context) error {
 	}
 
 	r.settingsMu.Lock()
-	// A SetPaused or SetSchedule that landed during the read is newer than this snapshot; the next refresh
+	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next refresh
 	// picks the whole set up again.
 	if r.settingsVersion != version {
 		r.settingsMu.Unlock()
@@ -97,9 +97,9 @@ func (r *Recorder) refreshSettings(ctx context.Context) error {
 	return nil
 }
 
-// LoadSettingsAtStartup retries because what it loads is what every job reads before its first
+// loadSettingsAtStartup retries because what it loads is what every job reads before its first
 // cycle, and an empty set would let a paused job run until the next refresh.
-func (r *Recorder) LoadSettingsAtStartup(ctx context.Context) {
+func (r *Recorder) loadSettingsAtStartup(ctx context.Context) {
 	if r == nil {
 		return
 	}
@@ -117,7 +117,7 @@ func (r *Recorder) LoadSettingsAtStartup(ctx context.Context) {
 	r.log.Error("could not load job pauses and schedules at startup; defaults apply until the next refresh", "error", err)
 }
 
-func (r *Recorder) RunSettingsRefresh(ctx context.Context) {
+func (r *Recorder) runSettingsRefresh(ctx context.Context) {
 	if r == nil {
 		return
 	}
@@ -135,7 +135,7 @@ func (r *Recorder) RunSettingsRefresh(ctx context.Context) {
 	}
 }
 
-// The maps handed in are never written again: SetPaused replaces the map instead of editing it.
+// The maps handed in are never written again: setPaused replaces the map instead of editing it.
 func (r *Recorder) logPauseChanges(previous, current map[Key]bool) {
 	for key := range current {
 		if !previous[key] {

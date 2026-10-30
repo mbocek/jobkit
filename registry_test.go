@@ -26,14 +26,11 @@ func testDefinitions() []jobs.Definition {
 func TestRegistry_KnowsOnlyTheDefinitionsItWasGiven(t *testing.T) {
 	reg := jobs.NewRegistry(testDefinitions())
 
-	require.True(t, reg.Known(testInterval))
-	require.False(t, reg.Known(jobs.Key("notification_scheduler")), "no built-in catalog")
-
 	def, ok := reg.DefinitionOf(testDaily)
 	require.True(t, ok)
 	require.Equal(t, jobs.Daily(4, 0, "Europe/Berlin"), def.Schedule)
-	_, ok = reg.DefinitionOf(jobs.Key("nope"))
-	require.False(t, ok)
+	_, ok = reg.DefinitionOf(jobs.Key("notification_scheduler"))
+	require.False(t, ok, "no built-in catalog")
 }
 
 func TestRegistry_ListsInTheOrderGivenWithStartedFlags(t *testing.T) {
@@ -46,11 +43,6 @@ func TestRegistry_ListsInTheOrderGivenWithStartedFlags(t *testing.T) {
 	require.False(t, listed[0].Started)
 	require.True(t, listed[1].Started)
 	require.Equal(t, jobs.Every(2*time.Minute), listed[1].Definition.Schedule)
-}
-
-func TestRegistry_MarkingAnUnknownJobPanics(t *testing.T) {
-	reg := jobs.NewRegistry(testDefinitions())
-	require.Panics(t, func() { reg.MarkStarted(jobs.Key("nope")) })
 }
 
 func TestValidateSchedule_KeepsTheZoneOfTheJobsOwnDefault(t *testing.T) {

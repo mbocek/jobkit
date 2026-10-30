@@ -4,12 +4,12 @@ Background jobs for a Go service that runs on several replicas: one loop per job
 where a job must run once per fleet, an admin's pause and schedule override, and a record of every
 heartbeat and run for an overview page.
 
-The core (`jobs`) depends on nothing but the standard library and `github.com/google/uuid`.
-Storage and leadership are interfaces with Postgres implementations beside it.
+The core (`jobs`) depends on nothing but the standard library and `github.com/google/uuid`. It has
+two extension points, `Store` and `LeaderProvider`, with Postgres implementations beside it.
 
 | Package | What it is |
 |---------|------------|
-| `jobs` | `Definition` (the catalog), `Registry`, `Recorder`, `Scheduler`, `Job`, the `Store`, `LeaderProvider` and `Clock` interfaces, `SingleLeader` |
+| `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, the `Recorder` for jobs with their own loop, the `Store` and `LeaderProvider` interfaces |
 | `jobs/pgstore` | `Store` on Postgres (`platform.job_*` tables) and `EnsureSchema` |
 | `jobs/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
 | `jobs/memstore` | `Store` in memory, for tests and a single process |
@@ -17,29 +17,132 @@ Storage and leadership are interfaces with Postgres implementations beside it.
 
 ## Use
 
-`example_test.go` is the smallest complete program and is compiled and run with the tests. In short:
+`example_test.go` is the smallest complete program and is compiled and run with the tests.
 
 ```go
 catalog := []jobs.Definition{
 	{Key: "cleanup", Kind: jobs.KindRun, Schedule: jobs.Every(time.Hour), MaxSilence: 3 * time.Hour},
 }
-store := pgstore.New(pool, catalog)
-recorder := jobs.NewRecorder(store, hostname, logger)
-scheduler := jobs.NewScheduler(jobs.NewRegistry(catalog), recorder, leaders, logger)
+scheduler := jobs.New(jobs.Config{
+	Catalog: catalog,
+	Store:   pgstore.New(pool, catalog),
+	Leaders: pgleader.NewProvider(leaderPool, leaseIDs, logger, nil), // nil: this process leads every job
+	Host:    hostname,
+	Log:     logger,
+})
 
 scheduler.Register(jobs.Job{Key: "cleanup", RunAtStart: true, Run: cleanupOnce})
-recorder.LoadSettingsAtStartup(ctx)
-go recorder.RunSettingsRefresh(ctx)
 scheduler.Start(ctx, wg.Go)
 ```
 
-- A job runs on its interval, on a daily or monthly calendar time, or on a fixed `Poll` when it
-  decides itself what is due (a working-days or per-tenant schedule).
-- `Run` returns an `Outcome`. A `KindPoller` job records a heartbeat, a `KindRun` job a run (with
-  `Items` when it counts something, as a heartbeat when `Skipped`).
-- A definition with `LeaderElected` runs through the `LeaderProvider`: `pgleader.NewProvider` for a
-  fleet, `jobs.SingleLeader{}` for one process. `OnStart` runs at the start of every leadership term.
-- The logger is a `*slog.Logger`; every line carries `job` and a `component`.
+`Start` loads the pauses and schedule overrides before any job runs, so a job paused before a
+restart gets no cycle in after it, and keeps them refreshed every 30 s. Every goroutine goes
+through `spawn`, so the caller waits for all of them on shutdown.
+
+`Register` panics on a key the catalog does not know and on fields that contradict the schedule:
+that is a wiring bug, caught at startup.
+
+## The catalog
+
+A `Definition` is the job as the application knows it, whether or not this process runs it:
+
+- `Kind` decides what a cycle leaves behind. A `KindPoller` job records a heartbeat, a `KindRun` job
+  a run (with `Items` when it counts something).
+- `Schedule` is the default: `Every(d)`, `Daily(h, m, zone)` or `Monthly(day, h, m, zone)`.
+  `WorkingDays(h, m, zone)` and `PerTenant()` describe a job that decides for itself what is due;
+  it runs on a fixed `Job.Poll`.
+- `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
+- `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
+- `Editable` lets an admin override the schedule. `MinEvery`, `MaxEvery` and `EveryStep` bound an
+  interval override; a calendar override keeps the zone of the default.
+- `FixedSilence` keeps `MaxSilence` when an admin lengthens the interval. Without it, the budget
+  grows in proportion: a job set to beat ten times less often may also stay silent ten times longer.
+
+## A job
+
+```go
+jobs.Job{
+	Key:        "report_send",
+	Run:        func(ctx context.Context, at time.Time) jobs.Outcome { ... },
+	RunAtStart: false,            // an interval job: run at once in every leadership term
+	Poll:       time.Minute,      // a fixed loop period the admin's interval does not move
+	OnStart:    nil,              // runs at the start of every leadership term
+	Schedule:   nil,              // replaces the catalog's default, e.g. an interval from config
+	MaxSilence: 0,                // replaces the catalog's budget, with Schedule
+}
+```
+
+- `at` is the calendar occurrence a daily or monthly run is for, zero otherwise. Derive the day the
+  run covers from it, not from the wall clock: a wake delayed past midnight still belongs to the
+  day before.
+- `Outcome{Err, Items, Skipped}`. `Skipped` means a `KindRun` job found nothing due and is recorded
+  as a heartbeat. A run that ends because `ctx` ended is recorded as interrupted, not failed.
+- A calendar job runs at most once per day (month), across restarts and leadership handovers too:
+  the last run is read back from the store.
+
+A job that keeps its own loop (its own back-off, several workers per replica) registers `Loop`
+instead of `Run`. It reports through `scheduler.Recorder()`:
+
+```go
+rec := scheduler.Recorder()
+scheduler.Register(jobs.Job{Key: "outbox", Loop: func(ctx context.Context) {
+	for ctx.Err() == nil {
+		rec.Beat(ctx, "outbox", err) // written at most once a minute, at once when err flips
+		if rec.Paused("outbox") { ... }
+		every := rec.EveryFor("outbox", time.Second)
+		...
+	}
+}})
+```
+
+`Paused`, `EveryFor` and `ScheduleFor` answer from memory, so they are cheap enough to ask every
+cycle. A nil `*Recorder` records nothing and is never paused, which is what a unit test passes.
+
+## Admin
+
+The overview and the switches an admin page needs are methods on the `Scheduler`:
+
+| Method | Returns |
+|--------|---------|
+| `Overview(ctx, runsPerJob)` | `[]JobView`, every job of the catalog in its order |
+| `Pause(ctx, key, reason, by)` | the reason as stored (trimmed); `ErrReasonRequired`, `ErrReasonTooLong`, `ErrReasonInvalid` |
+| `Resume(ctx, key)` | whether the job was paused |
+| `SetSchedule(ctx, key, schedule, by)` | the override as stored; `ErrScheduleNotEditable`, `ErrScheduleInvalid` |
+| `ResetSchedule(ctx, key)` | whether there was an override |
+
+Each of them answers `ErrUnknownJob` for a key outside the catalog. A change applies on this
+replica at once and reaches the others with their next refresh, within 30 s.
+
+`JobView.Health` is one of:
+
+| Health | Meaning |
+|--------|---------|
+| `not_started` | This process did not register the job (a feature switched off, a missing config) |
+| `paused` | Paused by an admin; silence is expected |
+| `never` | Registered, but nothing recorded yet |
+| `stale` | Silent for longer than `MaxSilence` (stretched by an interval override) |
+| `failing` | A run job's last run failed; a poller's last error is newer than its last success |
+| `ok` | Anything else |
+
+## Extending
+
+**A store.** Implement `jobs.Store` and run the contract against it:
+
+```go
+func TestContract(t *testing.T) {
+	storetest.Run(t, func(t *testing.T, defs []jobs.Definition) jobs.Store { return newEmptyStore(defs) })
+}
+```
+
+The core validates a pause reason and a schedule before it hands them over. `WriteRun` stores the
+run, updates the job's status and drops its runs older than the retention in one step.
+`memstore` is the shortest complete implementation.
+
+**Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
+context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`
+must return soon after its context ends, because the next leader may start as soon as the lease
+is free. `pgleader.NewProvider` takes a lease id per leader-elected key, and its own small pool
+(`pgleader.NewPool`), so a saturated application pool cannot cost a replica its leaderships.
 
 ## Schema
 
@@ -47,3 +150,5 @@ scheduler.Start(ctx, wg.Go)
 missing. An application that migrates its own database copies `pgstore/schema.sql` into a migration
 instead, and should test that the two do not drift (edumeal does, in
 `internal/jobcatalog/schema_integration_test.go`).
+
+The logger is a `*slog.Logger`; every line carries `job` and a `component`.

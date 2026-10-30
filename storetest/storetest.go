@@ -44,8 +44,7 @@ func Run(t *testing.T, newStore NewStore) {
 		"runs past retention are dropped":              retentionDropsOldRuns,
 		"the overview lists at most runsPerJob runs":   overviewCapsRuns,
 		"last run ignores an interrupted run":          lastRunIgnoresInterrupted,
-		"a pause is normalized and replaced":           pauseNormalizedAndReplaced,
-		"a pause needs a reason":                       pauseNeedsReason,
+		"a pause is replaced":                          pauseReplaced,
 		"resume reports whether the job was paused":    resumeReportsPaused,
 		"a schedule round-trips per its definition":    scheduleRoundTrips,
 		"a schedule outside its definition is ignored": scheduleOutsideDefinitionIgnored,
@@ -66,8 +65,8 @@ func overview(t *testing.T, s jobs.Store, runsPerJob int) jobs.Overview {
 	return ov
 }
 
-func run(key jobs.Key, started time.Time, status jobs.RunStatus, items *int, errText string) jobs.RunRecord {
-	return jobs.RunRecord{Job: key, StartedAt: started, FinishedAt: started.Add(time.Minute), Status: status, Items: items, Error: errText, Host: "h"}
+func run(key jobs.Key, started time.Time, status jobs.RunStatus, items *int, errText string) jobs.Run {
+	return jobs.Run{Job: key, StartedAt: started, FinishedAt: started.Add(time.Minute), Status: status, Items: items, Error: errText, Host: "h"}
 }
 
 func emptyOverview(t *testing.T, s jobs.Store) {
@@ -177,10 +176,10 @@ func lastRunIgnoresInterrupted(t *testing.T, s jobs.Store) {
 	require.True(t, last.Equal(base), "a failed run counts, an interrupted one did not do the work")
 }
 
-func pauseNormalizedAndReplaced(t *testing.T, s jobs.Store) {
+func pauseReplaced(t *testing.T, s jobs.Store) {
 	ctx := context.Background()
 	first, second := uuid.New(), uuid.New()
-	require.NoError(t, s.Pause(ctx, KeyInterval, "  SMTP provider down  ", first))
+	require.NoError(t, s.Pause(ctx, KeyInterval, "SMTP provider down", first))
 
 	paused, err := s.PausedKeys(ctx)
 	require.NoError(t, err)
@@ -197,11 +196,6 @@ func pauseNormalizedAndReplaced(t *testing.T, s jobs.Store) {
 
 	require.NoError(t, s.Pause(ctx, KeyDaily, "nobody", uuid.Nil))
 	require.Equal(t, uuid.Nil, overview(t, s, 10).Pauses[KeyDaily].PausedBy)
-}
-
-func pauseNeedsReason(t *testing.T, s jobs.Store) {
-	require.ErrorIs(t, s.Pause(context.Background(), KeyInterval, "   ", uuid.Nil), jobs.ErrReasonRequired)
-	require.Empty(t, overview(t, s, 10).Pauses)
 }
 
 func resumeReportsPaused(t *testing.T, s jobs.Store) {

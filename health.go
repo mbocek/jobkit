@@ -13,7 +13,7 @@ const (
 	HealthPaused     Health = "paused"
 )
 
-func HealthOf(def Definition, started bool, status *Status, lastRun *Run, now time.Time) Health {
+func healthOf(def Definition, started bool, status *Status, lastRun *Run, now time.Time) Health {
 	if !started {
 		return HealthNotStarted
 	}

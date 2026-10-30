@@ -36,9 +36,10 @@ func schedulerDefinitions() []jobs.Definition {
 // a heartbeat or as a run.
 type recordingStore struct {
 	nopStore
-	mu    sync.Mutex
-	beats []jobs.Beat
-	runs  []jobs.RunRecord
+	mu     sync.Mutex
+	beats  []jobs.Beat
+	runs   []jobs.Run
+	paused map[jobs.Key]bool
 }
 
 func (s *recordingStore) WriteBeat(_ context.Context, b jobs.Beat) error {
@@ -48,17 +49,29 @@ func (s *recordingStore) WriteBeat(_ context.Context, b jobs.Beat) error {
 	return nil
 }
 
-func (s *recordingStore) WriteRun(_ context.Context, run jobs.RunRecord, _ time.Duration) error {
+func (s *recordingStore) WriteRun(_ context.Context, run jobs.Run, _ time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.runs = append(s.runs, run)
 	return nil
 }
 
-func (s *recordingStore) snapshot() ([]jobs.Beat, []jobs.RunRecord) {
+func (s *recordingStore) pause(key jobs.Key) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]jobs.Beat(nil), s.beats...), append([]jobs.RunRecord(nil), s.runs...)
+	s.paused = map[jobs.Key]bool{key: true}
+}
+
+func (s *recordingStore) PausedKeys(context.Context) (map[jobs.Key]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paused, nil
+}
+
+func (s *recordingStore) snapshot() ([]jobs.Beat, []jobs.Run) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]jobs.Beat(nil), s.beats...), append([]jobs.Run(nil), s.runs...)
 }
 
 type recordingLeaders struct {
@@ -191,9 +204,9 @@ func TestScheduler_RunJobRecordsARunWithItemsAndASkipAsAHeartbeat(t *testing.T) 
 	require.Len(t, runs, 1, "a skipped cycle is not a run")
 }
 
-func TestScheduler_PausedJobSkipsItsCycle(t *testing.T) {
+func TestScheduler_JobPausedBeforeARestartSkipsItsFirstCycle(t *testing.T) {
 	h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-	h.rec.SetPaused(schedPoller, true)
+	h.store.pause(schedPoller)
 	var cycles atomic.Int32
 	h.sched.Register(jobs.Job{Key: schedPoller, RunAtStart: true, Run: func(context.Context, time.Time) jobs.Outcome {
 		cycles.Add(1)
@@ -309,7 +322,23 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 
 	require.Panics(t, func() { h.sched.Register(jobs.Job{Key: jobs.Key("nope"), Run: noop}) })
 	require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedShift, Run: noop}) },
-		"working-days jobs keep their own loop")
+		"a working-days job without a Poll")
+	require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller}) }, "neither Run nor Loop")
+	require.Panics(t, func() {
+		h.sched.Register(jobs.Job{Key: schedPoller, Run: noop, Loop: func(context.Context) {}})
+	}, "both Run and Loop")
+}
+
+func TestScheduler_LoopJobRunsItsOwnLoopAfterTheSettingsLoad(t *testing.T) {
+	h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+	h.store.pause(schedShift)
+	pausedAtStart := make(chan bool, 1)
+	h.sched.Register(jobs.Job{Key: schedShift, Loop: func(context.Context) {
+		pausedAtStart <- h.rec.Paused(schedShift)
+	}})
+	h.start(t)
+
+	require.True(t, <-pausedAtStart, "the loop reads the stored pause from its very first iteration")
 }
 
 func TestScheduler_StopsWhenTheContextEnds(t *testing.T) {

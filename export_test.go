@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"log/slog"
 	"time"
 )
 
@@ -31,4 +32,84 @@ func (r *Recorder) RecordRun(ctx context.Context, key Key, startedAt time.Time, 
 
 func (r *Recorder) RecordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
 	r.recordRunItems(ctx, key, startedAt, items, err)
+}
+
+var HealthOf = healthOf
+
+type (
+	Clock         = clock
+	Registry      = registry
+	RegisteredJob = registeredJob
+	SingleLeader  = singleLeader
+)
+
+var (
+	ValidateSchedule     = validateSchedule
+	NormalizePauseReason = normalizePauseReason
+	MaxPauseReasonLen    = maxPauseReasonLen
+)
+
+func SystemClock() Clock { return wallClock{} }
+
+type Option func(*Recorder)
+
+func WithClock(c Clock) Option {
+	return func(r *Recorder) { r.clock = c }
+}
+
+func NewRecorder(store Store, host string, log *slog.Logger, opts ...Option) *Recorder {
+	r := newRecorder(store, host, log, wallClock{})
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
+}
+
+func NewRegistry(defs []Definition) *Registry {
+	return newRegistry(defs)
+}
+
+// NewScheduler assembles a scheduler around parts a test keeps its hands on.
+func NewScheduler(reg *Registry, rec *Recorder, leaders LeaderProvider, log *slog.Logger) *Scheduler {
+	var store Store
+	if rec != nil {
+		store = rec.store
+	}
+	return &Scheduler{reg: reg, store: store, rec: rec, leaders: leaders, log: log.With("component", "job_scheduler")}
+}
+
+func NewWithClock(cfg Config, c Clock) *Scheduler {
+	return newScheduler(cfg, c)
+}
+
+func (r *Registry) MarkStarted(key Key) {
+	def, _ := r.definitionOf(key)
+	r.markStarted(def)
+}
+
+func (r *Registry) MarkStartedWith(key Key, s Schedule, maxSilence time.Duration) {
+	def, _ := r.definitionOf(key)
+	def.Schedule = s
+	def.MaxSilence = maxSilence
+	r.markStarted(def)
+}
+
+func (r *Recorder) LoadSettingsAtStartup(ctx context.Context) {
+	r.loadSettingsAtStartup(ctx)
+}
+
+func (r *Registry) Jobs() []RegisteredJob {
+	return r.jobs()
+}
+
+func (r *Registry) DefinitionOf(key Key) (Definition, bool) {
+	return r.definitionOf(key)
+}
+
+func (r *Recorder) SetPaused(key Key, paused bool) {
+	r.setPaused(key, paused)
+}
+
+func (r *Recorder) SetSchedule(key Key, s *Schedule) {
+	r.setSchedule(key, s)
 }
