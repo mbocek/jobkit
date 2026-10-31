@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
-
 	"edumeal-api/pkg/jobs"
 )
 
@@ -19,10 +17,10 @@ const (
 )
 
 // SetSchedule leaves the zone column empty: an override is read in the zone of the job's default.
-func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, sched jobs.Schedule, by uuid.UUID) error {
-	var byPtr *uuid.UUID
-	if by != uuid.Nil {
-		byPtr = &by
+func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, sched jobs.Schedule, by string) error {
+	actor, err := actorID(by)
+	if err != nil {
+		return err
 	}
 	row, err := scheduleColumns(sched)
 	if err != nil {
@@ -33,7 +31,7 @@ func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, sched jobs.Schedu
 		VALUES ($1, $2, $3, $4, $5, $6, '', $7, now())
 		ON CONFLICT (job) DO UPDATE SET type = $2, every_seconds = $3, day = $4, hour = $5, minute = $6,
 			zone = '', changed_by = $7, changed_at = now()`),
-		string(key), row.typ, row.every, row.day, row.hour, row.minute, byPtr)
+		string(key), row.typ, row.every, row.day, row.hour, row.minute, actor)
 	return err
 }
 

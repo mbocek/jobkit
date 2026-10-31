@@ -24,7 +24,7 @@ func TestPause_ShowsInOverviewWithReasonAndResumeRemovesIt(t *testing.T) {
 	store := pgstore.New(pool, "")
 	ctx := context.Background()
 
-	by := uuid.New()
+	by := uuid.NewString()
 	require.NoError(t, store.Pause(ctx, keyNotificationWorker, "SMTP provider down", by))
 
 	ov, err := store.Overview(ctx, 10)
@@ -52,10 +52,16 @@ func TestPause_PausingAgainReplacesTheReason(t *testing.T) {
 	store := pgstore.New(pool, "")
 	ctx := context.Background()
 
-	require.NoError(t, store.Pause(ctx, keyGeocoder, "first", uuid.Nil))
-	require.NoError(t, store.Pause(ctx, keyGeocoder, "second", uuid.Nil))
+	require.NoError(t, store.Pause(ctx, keyGeocoder, "first", ""))
+	require.NoError(t, store.Pause(ctx, keyGeocoder, "second", ""))
 
 	ov, err := store.Overview(ctx, 10)
 	require.NoError(t, err)
 	require.Equal(t, "second", ov.Pauses[keyGeocoder].Reason)
+}
+
+func TestPause_RefusesAnActorThatIsNoUUID(t *testing.T) {
+	err := pgstore.New(pool, "").Pause(context.Background(), keyGeocoder, "maintenance", "admin@example.com")
+
+	require.ErrorContains(t, err, "is not a UUID")
 }

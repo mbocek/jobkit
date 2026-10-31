@@ -56,11 +56,11 @@ func TestScheduler_RefusesAJobOutsideTheCatalog(t *testing.T) {
 		ctx := t.Context()
 		unknown := jobs.Key("nope")
 
-		_, err := h.sched.Pause(ctx, unknown, "maintenance", uuid.Nil)
+		_, err := h.sched.Pause(ctx, unknown, "maintenance", "")
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
 		_, err = h.sched.Resume(ctx, unknown)
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
-		_, err = h.sched.SetSchedule(ctx, unknown, jobs.ScheduleChange{Every: time.Minute}, uuid.Nil)
+		_, err = h.sched.SetSchedule(ctx, unknown, jobs.ScheduleChange{Every: time.Minute}, "")
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
 		_, err = h.sched.ResetSchedule(ctx, unknown)
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
@@ -70,7 +70,7 @@ func TestScheduler_RefusesAJobOutsideTheCatalog(t *testing.T) {
 func TestScheduler_PauseTakesEffectOnThisReplicaAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
-		by := uuid.New()
+		by := uuid.NewString()
 
 		reason, err := h.sched.Pause(t.Context(), testInterval, "  bank outage  ", by)
 
@@ -97,7 +97,7 @@ func TestScheduler_PauseRefusesAnUnusableReasonAndChangesNothing(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newAdminHarness(t)
 
-				_, err := h.sched.Pause(t.Context(), testInterval, tc.reason, uuid.Nil)
+				_, err := h.sched.Pause(t.Context(), testInterval, tc.reason, "")
 
 				require.ErrorIs(t, err, tc.want)
 				require.False(t, h.rec.Paused(testInterval))
@@ -111,7 +111,7 @@ func TestScheduler_ResumeReportsWhetherTheJobWasPaused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		ctx := t.Context()
-		_, err := h.sched.Pause(ctx, testInterval, "maintenance", uuid.Nil)
+		_, err := h.sched.Pause(ctx, testInterval, "maintenance", "")
 		require.NoError(t, err)
 
 		wasPaused, err := h.sched.Resume(ctx, testInterval)
@@ -129,7 +129,7 @@ func TestScheduler_SetScheduleStoresTheValidatedOverrideAndAppliesIt(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 
-		stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobs.ScheduleChange{Hour: 5, Minute: 15}, uuid.Nil)
+		stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobs.ScheduleChange{Hour: 5, Minute: 15}, "")
 
 		require.NoError(t, err)
 		require.Equal(t, jobs.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, stored, "the zone stays the job's own")
@@ -145,7 +145,7 @@ func TestScheduler_SetScheduleOutOfRangeChangesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 2 * time.Hour}, uuid.Nil)
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 2 * time.Hour}, "")
 
 		require.ErrorIs(t, err, jobs.ErrScheduleInvalid)
 		require.False(t, h.view(t, testInterval).ScheduleOverridden)
@@ -156,7 +156,7 @@ func TestScheduler_ResetScheduleReturnsTheJobToItsDefault(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		ctx := t.Context()
-		_, err := h.sched.SetSchedule(ctx, testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
+		_, err := h.sched.SetSchedule(ctx, testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 
 		removed, err := h.sched.ResetSchedule(ctx, testInterval)
@@ -189,7 +189,7 @@ func TestScheduler_OverviewOverrideStretchesTheSilenceBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		h.register(testInterval)
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 		h.rec.Beat(t.Context(), testInterval, nil)
 
@@ -206,7 +206,7 @@ func TestScheduler_OverviewPausedOverridesStale(t *testing.T) {
 		h := newAdminHarness(t)
 		h.register(testInterval)
 		h.rec.Beat(t.Context(), testInterval, nil)
-		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", uuid.Nil)
+		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", "")
 		require.NoError(t, err)
 
 		time.Sleep(time.Hour)
@@ -218,7 +218,7 @@ func TestScheduler_OverviewPausedOverridesStale(t *testing.T) {
 func TestScheduler_OverviewNotStartedWinsOverPaused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
-		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", uuid.Nil)
+		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", "")
 		require.NoError(t, err)
 
 		view := h.view(t, testInterval)
@@ -246,7 +246,7 @@ func TestScheduler_OverviewCarriesStatusRunsAndHealthOfAFailedRun(t *testing.T) 
 func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 		got := make(chan jobs.Schedule, 1)
 		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Periodic{Poll: time.Minute, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {

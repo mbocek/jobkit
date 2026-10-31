@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -9,17 +10,29 @@ import (
 )
 
 // Pausing a paused job replaces its reason.
-func (s *Store) Pause(ctx context.Context, key jobs.Key, reason string, by uuid.UUID) error {
-	var byPtr *uuid.UUID
-	if by != uuid.Nil {
-		byPtr = &by
+func (s *Store) Pause(ctx context.Context, key jobs.Key, reason, by string) error {
+	actor, err := actorID(by)
+	if err != nil {
+		return err
 	}
-	_, err := s.pool.Exec(ctx, s.sql(`
+	_, err = s.pool.Exec(ctx, s.sql(`
 		INSERT INTO {schema}.job_pauses (job, reason, paused_by, paused_at)
 		VALUES ($1, $2, $3, now())
 		ON CONFLICT (job) DO UPDATE SET reason = $2, paused_by = $3, paused_at = now()`),
-		string(key), reason, byPtr)
+		string(key), reason, actor)
 	return err
+}
+
+// actorID is the UUID the paused_by and changed_by columns hold; an empty actor is NULL.
+func actorID(by string) (uuid.NullUUID, error) {
+	if by == "" {
+		return uuid.NullUUID{}, nil
+	}
+	id, err := uuid.Parse(by)
+	if err != nil {
+		return uuid.NullUUID{}, fmt.Errorf("pgstore: actor %q is not a UUID: %w", by, err)
+	}
+	return uuid.NullUUID{UUID: id, Valid: true}, nil
 }
 
 // Resume reports whether the job was paused at all.
@@ -46,7 +59,7 @@ func (s *Store) loadPauses(ctx context.Context, into map[jobs.Key]jobs.Pause) er
 			return err
 		}
 		if by != nil {
-			p.PausedBy = *by
+			p.PausedBy = by.String()
 		}
 		into[job] = p
 	}

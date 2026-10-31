@@ -4,8 +4,7 @@ Background jobs for a Go service that runs on several replicas: one loop per job
 where a job must run once per fleet, an admin's pause and schedule override, and a record of every
 heartbeat and run for an overview page.
 
-The core (`jobs`) depends on nothing but the standard library and `github.com/google/uuid`, and
-knows no database. It has two extension points, `Store` and `LeaderProvider`, each with a contract
+The core (`jobs`) depends on nothing but the standard library, and knows no database. It has two extension points, `Store` and `LeaderProvider`, each with a contract
 test an implementation runs against; the Postgres implementations beside it pass both.
 
 | Package | What it is |
@@ -128,7 +127,9 @@ The overview and the switches an admin page needs are methods on the `Scheduler`
 | `ResetSchedule(ctx, key)` | whether there was an override |
 
 Each of them answers `ErrUnknownJob` for a key outside the catalog. A change applies on this
-replica at once and reaches the others with their next refresh, within 30 s.
+replica at once and reaches the others with their next refresh, within 30 s. `by` names who made
+the change, as the application identifies its users; empty records nobody. `pgstore` keeps it in a
+UUID column and refuses any other value.
 
 `JobView.Health` is one of:
 

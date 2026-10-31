@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"edumeal-api/pkg/jobs"
 )
 
@@ -133,7 +131,7 @@ func (s *Store) Overview(_ context.Context, runsPerJob int) (jobs.Overview, erro
 	return overview, nil
 }
 
-func (s *Store) Pause(_ context.Context, key jobs.Key, reason string, by uuid.UUID) error {
+func (s *Store) Pause(_ context.Context, key jobs.Key, reason, by string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pauses[key] = jobs.Pause{Reason: reason, PausedBy: by, PausedAt: time.Now()}
@@ -158,7 +156,7 @@ func (s *Store) PausedKeys(_ context.Context) (map[jobs.Key]bool, error) {
 	return paused, nil
 }
 
-func (s *Store) SetSchedule(_ context.Context, key jobs.Key, schedule jobs.Schedule, _ uuid.UUID) error {
+func (s *Store) SetSchedule(_ context.Context, key jobs.Key, schedule jobs.Schedule, _ string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.schedules[key] = schedule

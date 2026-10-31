@@ -25,8 +25,8 @@ func TestSchedule_OverrideRoundTripsThroughOverviewAndReset(t *testing.T) {
 	ctx := context.Background()
 	store := pgstore.New(pool, "")
 
-	require.NoError(t, store.SetSchedule(ctx, keyNotificationScheduler, jobs.Monthly{Day: 5, Hour: 2, Minute: 30}, uuid.New()))
-	require.NoError(t, store.SetSchedule(ctx, keyGeocoder, jobs.Interval{Every: time.Minute}, uuid.Nil))
+	require.NoError(t, store.SetSchedule(ctx, keyNotificationScheduler, jobs.Monthly{Day: 5, Hour: 2, Minute: 30}, uuid.NewString()))
+	require.NoError(t, store.SetSchedule(ctx, keyGeocoder, jobs.Interval{Every: time.Minute}, ""))
 
 	ov, err := store.Overview(ctx, 10)
 	require.NoError(t, err)

@@ -7,7 +7,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"edumeal-api/pkg/jobs"
@@ -44,11 +43,11 @@ func (nopStore) PausedKeys(context.Context) (map[jobs.Key]bool, error) {
 func (nopStore) Schedules(context.Context) (map[jobs.Key]jobs.Schedule, error) {
 	return map[jobs.Key]jobs.Schedule{}, nil
 }
-func (nopStore) Overview(context.Context, int) (jobs.Overview, error)                  { return jobs.Overview{}, nil }
-func (nopStore) Pause(context.Context, jobs.Key, string, uuid.UUID) error              { return nil }
-func (nopStore) Resume(context.Context, jobs.Key) (bool, error)                        { return false, nil }
-func (nopStore) SetSchedule(context.Context, jobs.Key, jobs.Schedule, uuid.UUID) error { return nil }
-func (nopStore) ResetSchedule(context.Context, jobs.Key) (bool, error)                 { return false, nil }
+func (nopStore) Overview(context.Context, int) (jobs.Overview, error)               { return jobs.Overview{}, nil }
+func (nopStore) Pause(context.Context, jobs.Key, string, string) error              { return nil }
+func (nopStore) Resume(context.Context, jobs.Key) (bool, error)                     { return false, nil }
+func (nopStore) SetSchedule(context.Context, jobs.Key, jobs.Schedule, string) error { return nil }
+func (nopStore) ResetSchedule(context.Context, jobs.Key) (bool, error)              { return false, nil }
 
 var _ jobs.Store = nopStore{}
 

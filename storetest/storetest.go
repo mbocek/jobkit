@@ -167,7 +167,7 @@ func lastRunIgnoresInterrupted(t *testing.T, s jobs.Store) {
 
 func pauseReplaced(t *testing.T, s jobs.Store) {
 	ctx := context.Background()
-	first, second := uuid.New(), uuid.New()
+	first, second := uuid.NewString(), uuid.NewString()
 	require.NoError(t, s.Pause(ctx, KeyInterval, "SMTP provider down", first))
 
 	paused, err := s.PausedKeys(ctx)
@@ -183,13 +183,13 @@ func pauseReplaced(t *testing.T, s jobs.Store) {
 	require.Equal(t, "second", p.Reason)
 	require.Equal(t, second, p.PausedBy)
 
-	require.NoError(t, s.Pause(ctx, KeyDaily, "nobody", uuid.Nil))
-	require.Equal(t, uuid.Nil, overview(t, s, 10).Pauses[KeyDaily].PausedBy)
+	require.NoError(t, s.Pause(ctx, KeyDaily, "nobody", ""))
+	require.Empty(t, overview(t, s, 10).Pauses[KeyDaily].PausedBy)
 }
 
 func resumeReportsPaused(t *testing.T, s jobs.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.Pause(ctx, KeyInterval, "maintenance", uuid.Nil))
+	require.NoError(t, s.Pause(ctx, KeyInterval, "maintenance", ""))
 	was, err := s.Resume(ctx, KeyInterval)
 	require.NoError(t, err)
 	require.True(t, was)
@@ -211,7 +211,7 @@ func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 		KeyShift:    jobs.WorkingDays{Hour: 15},
 	}
 	for key, sched := range want {
-		require.NoError(t, s.SetSchedule(ctx, key, sched, uuid.New()))
+		require.NoError(t, s.SetSchedule(ctx, key, sched, uuid.NewString()))
 	}
 
 	got, err := s.Schedules(ctx)
@@ -219,7 +219,7 @@ func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 	require.Equal(t, want, got)
 	require.Equal(t, want, overview(t, s, 10).Schedules)
 
-	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily{Hour: 6}, uuid.Nil))
+	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily{Hour: 6}, ""))
 	got, err = s.Schedules(ctx)
 	require.NoError(t, err)
 	require.Equal(t, jobs.Daily{Hour: 6}, got[KeyDaily], "a second change replaces the first")
@@ -227,7 +227,7 @@ func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 
 func resetReportsOverride(t *testing.T, s jobs.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Interval{Every: 30 * time.Minute}, uuid.Nil))
+	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Interval{Every: 30 * time.Minute}, ""))
 	was, err := s.ResetSchedule(ctx, KeyInterval)
 	require.NoError(t, err)
 	require.True(t, was)

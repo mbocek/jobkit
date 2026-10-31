@@ -16,6 +16,7 @@ func TestPackageDependsOnNothingApplicationSpecific(t *testing.T) {
 	forbidden := []string{
 		"edumeal-api/internal",
 		"edumeal-api/pkg/jobs/",
+		"github.com/google/uuid",
 		"github.com/jackc/pgx",
 		"github.com/rs/zerolog",
 	}

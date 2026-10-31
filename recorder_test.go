@@ -9,7 +9,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"edumeal-api/pkg/jobs"
@@ -208,7 +207,7 @@ func TestRecorder_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
 	require.NoError(t, rec.RefreshSettings(ctx))
 	require.False(t, rec.Paused(recPoller))
 
-	require.NoError(t, store.Pause(ctx, recPoller, "bank maintenance", uuid.Nil))
+	require.NoError(t, store.Pause(ctx, recPoller, "bank maintenance", ""))
 	require.False(t, rec.Paused(recPoller), "another replica's pause lands only on refresh")
 	require.NoError(t, rec.RefreshSettings(ctx))
 	require.True(t, rec.Paused(recPoller))
@@ -233,7 +232,7 @@ func TestRecorder_FailedRefreshKeepsTheLastKnownPauses(t *testing.T) {
 func TestRecorder_SetPausedDuringRefreshIsRaceFree(t *testing.T) {
 	rec, store := newMemRecorder()
 	ctx := context.Background()
-	require.NoError(t, store.Pause(ctx, recPoller, "race", uuid.Nil))
+	require.NoError(t, store.Pause(ctx, recPoller, "race", ""))
 
 	done := make(chan struct{})
 	go func() {
@@ -254,7 +253,7 @@ func TestRecorder_RefreshPicksUpScheduleOverrides(t *testing.T) {
 	ctx := context.Background()
 	require.Equal(t, 24*time.Hour, rec.EveryFor(recCleanup, 24*time.Hour))
 
-	require.NoError(t, store.SetSchedule(ctx, recCleanup, jobs.Interval{Every: 15 * time.Minute}, uuid.Nil))
+	require.NoError(t, store.SetSchedule(ctx, recCleanup, jobs.Interval{Every: 15 * time.Minute}, ""))
 	require.NoError(t, rec.RefreshSettings(ctx))
 	require.Equal(t, 15*time.Minute, rec.EveryFor(recCleanup, 24*time.Hour))
 
@@ -351,7 +350,7 @@ func TestHandle_ChangedFiresOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing
 		synctest.Wait()
 		require.Empty(t, changed)
 
-		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", uuid.Nil)
+		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", "")
 		require.NoError(t, err)
 		received(t, changed)
 	})

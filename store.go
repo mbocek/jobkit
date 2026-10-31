@@ -3,8 +3,6 @@ package jobs
 import (
 	"context"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 type Status struct {
@@ -45,7 +43,7 @@ type Overview struct {
 
 type Pause struct {
 	Reason   string
-	PausedBy uuid.UUID // uuid.Nil when nobody was recorded
+	PausedBy string // empty when nobody was recorded
 	PausedAt time.Time
 }
 
@@ -69,8 +67,8 @@ type Store interface {
 	PausedKeys(ctx context.Context) (map[Key]bool, error)
 	Schedules(ctx context.Context) (map[Key]Schedule, error)
 	Overview(ctx context.Context, runsPerJob int) (Overview, error)
-	Pause(ctx context.Context, key Key, reason string, by uuid.UUID) error
+	Pause(ctx context.Context, key Key, reason string, by string) error
 	Resume(ctx context.Context, key Key) (bool, error)
-	SetSchedule(ctx context.Context, key Key, s Schedule, by uuid.UUID) error
+	SetSchedule(ctx context.Context, key Key, s Schedule, by string) error
 	ResetSchedule(ctx context.Context, key Key) (bool, error)
 }

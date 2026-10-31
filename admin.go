@@ -3,8 +3,6 @@ package jobs
 import (
 	"context"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 type JobView struct {
@@ -24,7 +22,7 @@ type JobView struct {
 // Pause, Resume, SetSchedule and ResetSchedule store the change and apply it on this replica at
 // once; the other replicas pick it up on their next settings refresh. Pause returns the reason as
 // it was stored.
-func (s *Scheduler) Pause(ctx context.Context, key Key, reason string, by uuid.UUID) (string, error) {
+func (s *Scheduler) Pause(ctx context.Context, key Key, reason, by string) (string, error) {
 	if _, ok := s.reg.definitionOf(key); !ok {
 		return "", ErrUnknownJob
 	}
@@ -54,7 +52,7 @@ func (s *Scheduler) Resume(ctx context.Context, key Key) (bool, error) {
 
 // SetSchedule returns the override in force: the job's own schedule type, calendar times in the
 // zone of its default.
-func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in ScheduleChange, by uuid.UUID) (Schedule, error) {
+func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in ScheduleChange, by string) (Schedule, error) {
 	def, ok := s.reg.definitionOf(key)
 	if !ok {
 		return nil, ErrUnknownJob
