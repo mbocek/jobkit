@@ -94,16 +94,26 @@ func (s *Scheduler) Register(job Job) {
 	default:
 		panic(fmt.Sprintf("jobs: %q has a %T schedule; a schedule is one of the jobs schedule values", job.Key, def.Schedule))
 	}
-	if p, ok := job.Runner.(Periodic); ok {
-		if err := p.fits(def.Schedule); err != nil {
-			panic(fmt.Sprintf("jobs: %q %v", job.Key, err))
-		}
+	if err := runnerFits(job.Runner, def.Schedule); err != nil {
+		panic(fmt.Sprintf("jobs: %q %v", job.Key, err))
 	}
+	_, def.fixedSilence = job.Runner.(Polled)
 	if job.MaxSilence > 0 {
 		def.MaxSilence = job.MaxSilence
 	}
 	s.reg.markStarted(def)
 	s.jobs = append(s.jobs, scheduledJob{runner: job.Runner, def: def})
+}
+
+func runnerFits(r Runner, schedule Schedule) error {
+	switch r := r.(type) {
+	case Periodic:
+		return r.fits(schedule)
+	case Polled:
+		return r.fits(schedule)
+	default:
+		return nil
+	}
 }
 
 // Run loads the pauses and schedule overrides before any job runs, so a paused job gets no cycle

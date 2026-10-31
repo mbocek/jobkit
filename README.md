@@ -48,17 +48,19 @@ after `Run` has started: that is a wiring bug, caught at startup.
 A `Definition` is the job as the application knows it, whether or not this process runs it:
 
 - `Kind` decides what a cycle leaves behind. A `KindPoller` job records a heartbeat, a `KindRun` job
-  a run (with `Items` when it counts something).
+  a run (with `Items` when it counts something), and a cycle that returned `ErrNothingDue` a
+  heartbeat either way.
 - `Schedule` is the default, one of the schedule values: `Interval{Every}`, `Daily{Hour, Minute,
   Zone}` or `Monthly{Day, Hour, Minute, Zone}`; a nil `Zone` is UTC. `WorkingDays{Hour, Minute,
-  Zone}` and `PerTenant{}` describe a job that decides for itself what is due;
-  it runs on a fixed `Job.Poll`.
+  Zone}` and `PerTenant{}` describe a job that decides for itself what is due; it runs as `Polled`.
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
 - `Editable` lets an admin override the schedule. `MinEvery`, `MaxEvery` and `EveryStep` bound an
   interval override; a calendar override keeps the zone of the default.
-- `FixedSilence` keeps `MaxSilence` when an admin lengthens the interval. Without it, the budget
-  grows in proportion: a job set to beat ten times less often may also stay silent ten times longer.
+
+When an admin lengthens the interval of a `Periodic` job, its budget grows in proportion: a job set
+to beat ten times less often may also stay silent ten times longer. A `Polled` job keeps its budget,
+because it beats on every poll whatever the interval.
 
 ## A job
 
@@ -71,22 +73,31 @@ jobs.Job{
 }
 
 jobs.Periodic{
-	Do:         func(ctx context.Context, cycle jobs.Cycle) jobs.Outcome { ... },
-	RunAtStart: false,       // an interval job: run at once in every leadership term
-	Poll:       time.Minute, // a fixed loop period the admin's interval does not move
-	OnStart:    nil,         // runs at the start of every leadership term
+	Do:         func(ctx context.Context, cycle jobs.Cycle) error { ... },
+	RunAtStart: false, // an interval job: run at once in every leadership term
+}
+
+jobs.Polled{
+	Every:      time.Minute, // a fixed loop period the admin's schedule does not move
+	Do:         func(ctx context.Context, cycle jobs.Cycle) error { ... },
+	RunAtStart: false,
 }
 ```
 
-A `Runner` is anything with `Run(ctx, jobs.Handle)`. `Periodic` is the one the scheduler cycles:
+A `Runner` is anything with `Run(ctx, jobs.Handle)`. The scheduler cycles two of them: `Periodic`
+runs `Do` on the schedule (an interval, or each daily or monthly occurrence), `Polled` runs it every
+`Every` and leaves to `Do` what is due. In both:
 
 - `cycle.At` is the calendar occurrence a daily or monthly run is for, zero otherwise. Derive the
   day the run covers from it, not from the wall clock: a wake delayed past midnight still belongs
   to the day before.
 - `cycle.Schedule` is the schedule in force, the admin's override included. A polled job decides
   from it what is due.
-- `Outcome{Err, Items, Skipped}`. `Skipped` means a `KindRun` job found nothing due and is recorded
-  as a heartbeat. A run that ends because `ctx` ended is recorded as interrupted, not failed.
+- `cycle.First` is the first cycle of a leadership term; state a job keeps between cycles resets
+  there, so none of it survives a lost lease.
+- `cycle.Count(n)` records how many items the run handled.
+- `Do` returns the cycle's error. `jobs.ErrNothingDue`, wrapped or not, records a heartbeat instead
+  of a run. A run that ends because `ctx` ended is recorded as interrupted, not failed.
 - A calendar job runs at most once per day (month), across restarts and leadership handovers too:
   the last run is read back from the store.
 

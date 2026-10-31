@@ -57,6 +57,7 @@ type Definition struct {
 	MinEvery  time.Duration
 	MaxEvery  time.Duration
 	EveryStep time.Duration
-	// FixedSilence keeps MaxSilence when the interval grows: the job beats on its own clock.
-	FixedSilence bool
+
+	// fixedSilence keeps MaxSilence when the interval grows: a Polled job beats on its own clock.
+	fixedSilence bool
 }

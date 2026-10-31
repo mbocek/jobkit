@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -34,18 +35,20 @@ func (h Handle) schedule() Schedule {
 }
 
 // record writes what one cycle that began at started left behind: a heartbeat for a KindPoller job
-// or a skipped cycle, a run otherwise.
-func (h Handle) record(ctx context.Context, started time.Time, out Outcome) {
+// or a cycle that found nothing due, a run otherwise.
+func (h Handle) record(ctx context.Context, started time.Time, items *int, err error) {
 	key := h.def.Key
+	nothingDue := errors.Is(err, ErrNothingDue)
+	if nothingDue {
+		err = nil
+	}
 	switch {
-	case h.def.Kind == KindPoller:
-		h.rec.Beat(ctx, key, out.Err)
-	case out.Skipped && out.Err == nil:
-		h.rec.Beat(ctx, key, nil)
-	case out.Items != nil:
-		h.rec.recordRunItems(ctx, key, started, *out.Items, out.Err)
+	case h.def.Kind == KindPoller || nothingDue:
+		h.rec.Beat(ctx, key, err)
+	case items != nil:
+		h.rec.recordRunItems(ctx, key, started, *items, err)
 	default:
-		h.rec.recordRun(ctx, key, started, out.Err)
+		h.rec.recordRun(ctx, key, started, err)
 	}
 }
 

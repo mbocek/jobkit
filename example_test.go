@@ -23,10 +23,10 @@ func Example() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	ran := make(chan struct{})
-	scheduler.Register(jobs.Job{Key: cleanup, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
-		deleted := 3
+	scheduler.Register(jobs.Job{Key: cleanup, Runner: jobs.Periodic{RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) error {
+		cycle.Count(3)
 		close(ran)
-		return jobs.Outcome{Items: &deleted}
+		return nil
 	}}})
 
 	var wg sync.WaitGroup

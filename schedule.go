@@ -23,7 +23,7 @@ type ScheduleChange struct {
 // default. A job whose heartbeat does not follow its interval keeps its budget.
 func maxSilenceFor(def Definition, s Schedule) time.Duration {
 	every, defEvery := intervalOf(s), intervalOf(def.Schedule)
-	if def.FixedSilence || defEvery <= 0 || every <= defEvery {
+	if def.fixedSilence || defEvery <= 0 || every <= defEvery {
 		return def.MaxSilence
 	}
 	stretch, base := int64(every/time.Second), int64(defEvery/time.Second)

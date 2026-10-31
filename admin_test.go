@@ -201,6 +201,18 @@ func TestScheduler_OverviewOverrideStretchesTheSilenceBudget(t *testing.T) {
 	})
 }
 
+func TestScheduler_OverviewKeepsThePolledJobsBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAdminHarness(t)
+		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Polled{Every: time.Minute, Do: func(context.Context, jobs.Cycle) error { return nil }}})
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
+		require.NoError(t, err)
+
+		require.Equal(t, 5*time.Minute, h.view(t, testInterval).MaxSilence,
+			"a polled job beats every poll, whatever interval the admin set")
+	})
+}
+
 func TestScheduler_OverviewPausedOverridesStale(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
@@ -249,12 +261,12 @@ func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 		got := make(chan jobs.Schedule, 1)
-		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Periodic{Poll: time.Minute, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Polled{Every: time.Minute, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) error {
 			select {
 			case got <- cycle.Schedule:
 			default:
 			}
-			return jobs.Outcome{}
+			return nil
 		}}})
 
 		ctx, cancel := context.WithCancel(t.Context())
