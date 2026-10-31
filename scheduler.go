@@ -30,7 +30,7 @@ type Job struct {
 	// Poll is a fixed loop period that an admin's interval does not move; the job decides itself what is due.
 	Poll       time.Duration
 	OnStart    func(ctx context.Context)
-	Schedule   *Schedule     // nil keeps the catalog's schedule
+	Schedule   Schedule      // nil keeps the catalog's schedule
 	MaxSilence time.Duration // zero keeps the catalog's silence budget
 }
 
@@ -89,7 +89,12 @@ func (s *Scheduler) Register(job Job) {
 		panic(fmt.Sprintf("jobs: %q has a negative MaxSilence", job.Key))
 	}
 	if job.Schedule != nil {
-		def.Schedule = *job.Schedule
+		def.Schedule = job.Schedule
+	}
+	switch def.Schedule.(type) {
+	case Interval, Daily, Monthly, WorkingDays, PerTenant:
+	default:
+		panic(fmt.Sprintf("jobs: %q has a %T schedule; a schedule is one of the jobs schedule values", job.Key, def.Schedule))
 	}
 	if job.Run != nil {
 		validateRunJob(job, def.Schedule)
@@ -102,21 +107,19 @@ func (s *Scheduler) Register(job Job) {
 }
 
 func validateRunJob(job Job, schedule Schedule) {
-	switch schedule.Type {
-	case ScheduleInterval:
-		if job.Poll < 0 || (job.Poll == 0 && schedule.EverySeconds <= 0) {
+	switch s := schedule.(type) {
+	case Interval:
+		if job.Poll < 0 || (job.Poll == 0 && s.Every <= 0) {
 			panic(fmt.Sprintf("jobs: %q has no positive interval", job.Key))
 		}
-	case ScheduleDaily, ScheduleMonthly:
+	case calendar:
 		if job.RunAtStart || job.Poll > 0 {
 			panic(fmt.Sprintf("jobs: %q is a calendar job; RunAtStart and Poll are for interval jobs", job.Key))
 		}
-	case ScheduleWorkingDays, SchedulePerTenant:
+	case WorkingDays, PerTenant:
 		if job.Poll <= 0 {
-			panic(fmt.Sprintf("jobs: %q needs a Poll: it decides itself when a %s schedule is due", job.Key, schedule.Type))
+			panic(fmt.Sprintf("jobs: %q needs a Poll: it decides itself when a %T schedule is due", job.Key, schedule))
 		}
-	default:
-		panic(fmt.Sprintf("jobs: %q keeps its own loop: %s schedules are not supported", job.Key, schedule.Type))
 	}
 }
 
@@ -145,11 +148,12 @@ func (s *Scheduler) loop(ctx context.Context, sj scheduledJob) {
 	if sj.job.OnStart != nil {
 		sj.job.OnStart(ctx)
 	}
+	cal, isCalendar := sj.def.Schedule.(calendar)
 	switch {
 	case sj.job.Loop != nil:
 		sj.job.Loop(ctx, LoopJob{key: key, rec: s.rec})
-	case sj.def.Schedule.Type == ScheduleDaily || sj.def.Schedule.Type == ScheduleMonthly:
-		s.calendarLoop(ctx, sj)
+	case isCalendar:
+		s.calendarLoop(ctx, sj, cal)
 	default:
 		s.intervalLoop(ctx, sj)
 	}
@@ -183,7 +187,7 @@ func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, since tim
 	if sj.job.Poll > 0 {
 		return waitUntil(ctx, since.Add(sj.job.Poll))
 	}
-	return s.rec.waitForInterval(ctx, key, time.Duration(sj.def.Schedule.EverySeconds)*time.Second, since)
+	return s.rec.waitForInterval(ctx, key, intervalOf(sj.def.Schedule), since)
 }
 
 func waitUntil(ctx context.Context, due time.Time) bool {
@@ -198,14 +202,14 @@ func waitUntil(ctx context.Context, due time.Time) bool {
 	}
 }
 
-func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob) {
+func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob, def calendar) {
 	key := sj.job.Key
 	lastFired := s.rec.lastRunAt(ctx, key)
 	for {
 		s.rec.Beat(ctx, key, nil)
-		next := nextCalendarRun(s.rec.scheduleFor(key, sj.def.Schedule), time.Now(), lastFired)
+		next := s.rec.calendarFor(key, def).next(time.Now(), lastFired)
 		s.log.Info("scheduled next job run", "job", string(key), "next_run_at", next)
-		fired, ok := s.rec.waitForCalendarRun(ctx, key, sj.def.Schedule, lastFired)
+		fired, ok := s.rec.waitForCalendarRun(ctx, key, def, lastFired)
 		if !ok {
 			return
 		}

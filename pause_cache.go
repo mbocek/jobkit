@@ -46,7 +46,7 @@ func (r *recorder) setPaused(key Key, paused bool) {
 
 // setSchedule applies a schedule override on this replica at once; nil returns the job to its
 // default.
-func (r *recorder) setSchedule(key Key, s *Schedule) {
+func (r *recorder) setSchedule(key Key, s Schedule) {
 	if r == nil {
 		return
 	}
@@ -55,7 +55,7 @@ func (r *recorder) setSchedule(key Key, s *Schedule) {
 	next := make(map[Key]Schedule, len(r.schedules)+1)
 	maps.Copy(next, r.schedules)
 	if s != nil {
-		next[key] = *s
+		next[key] = s
 	} else {
 		delete(next, key)
 	}

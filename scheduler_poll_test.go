@@ -23,10 +23,10 @@ const (
 
 func pollDefinitions() []jobs.Definition {
 	return []jobs.Definition{
-		{Key: pollWorkingDays, Kind: jobs.KindRun, LeaderElected: true, Schedule: jobs.WorkingDays(15, 0, "Europe/Berlin"), MaxSilence: 5 * time.Minute},
-		{Key: pollPerTenant, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.PerTenant(), MaxSilence: 35 * time.Minute},
-		{Key: pollInterval, Kind: jobs.KindPoller, Schedule: jobs.Every(10 * time.Minute), MaxSilence: 32 * time.Minute},
-		{Key: pollDaily, Kind: jobs.KindRun, Schedule: jobs.Daily(3, 0, "Europe/Berlin"), MaxSilence: 26 * time.Hour},
+		{Key: pollWorkingDays, Kind: jobs.KindRun, LeaderElected: true, Schedule: jobs.WorkingDays{Hour: 15, Zone: berlinZone}, MaxSilence: 5 * time.Minute},
+		{Key: pollPerTenant, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.PerTenant{}, MaxSilence: 35 * time.Minute},
+		{Key: pollInterval, Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: 10 * time.Minute}, MaxSilence: 32 * time.Minute},
+		{Key: pollDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 3, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
 	}
 }
 
@@ -99,7 +99,7 @@ func TestScheduler_WorkingDaysJobWithPollRunsEveryPollAndKeepsItsSchedule(t *tes
 
 		j := h.registered(t, pollWorkingDays)
 		require.True(t, j.Started)
-		require.Equal(t, jobs.WorkingDays(15, 0, "Europe/Berlin"), j.Definition.Schedule,
+		require.Equal(t, jobs.WorkingDays{Hour: 15, Zone: berlinZone}, j.Definition.Schedule,
 			"the admin still sees the send time, not the poll")
 
 		h.start(t)
@@ -139,10 +139,10 @@ func TestScheduler_WorkingDaysAndPerTenantStillNeedAPoll(t *testing.T) {
 func TestScheduler_MaxSilenceOverridesTheCatalog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
-		configured := jobs.Every(30 * time.Second)
+		configured := jobs.Interval{Every: 30 * time.Second}
 		h.sched.Register(jobs.Job{
 			Key:        pollInterval,
-			Schedule:   &configured,
+			Schedule:   configured,
 			MaxSilence: 3*30*time.Second + 2*time.Minute,
 			Run:        func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} },
 		})
@@ -164,7 +164,7 @@ func TestScheduler_MaxSilenceAloneKeepsTheCatalogSchedule(t *testing.T) {
 		})
 
 		j := h.registered(t, pollWorkingDays)
-		require.Equal(t, jobs.WorkingDays(15, 0, "Europe/Berlin"), j.Definition.Schedule)
+		require.Equal(t, jobs.WorkingDays{Hour: 15, Zone: berlinZone}, j.Definition.Schedule)
 		require.Equal(t, 7*time.Minute, j.Definition.MaxSilence)
 	})
 }

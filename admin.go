@@ -52,21 +52,22 @@ func (s *Scheduler) Resume(ctx context.Context, key Key) (bool, error) {
 	return wasPaused, nil
 }
 
-// SetSchedule returns the override as it was stored: the job's own schedule type, calendar times in
-// the zone of its default, every field outside that type zeroed.
-func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in Schedule, by uuid.UUID) (Schedule, error) {
+// SetSchedule returns the override in force: the job's own schedule type, calendar times in the
+// zone of its default.
+func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in ScheduleChange, by uuid.UUID) (Schedule, error) {
 	def, ok := s.reg.definitionOf(key)
 	if !ok {
-		return Schedule{}, ErrUnknownJob
+		return nil, ErrUnknownJob
 	}
 	sched, err := validateSchedule(def, in)
 	if err != nil {
-		return Schedule{}, err
+		return nil, err
 	}
-	if err := s.store.SetSchedule(ctx, key, sched, by); err != nil {
-		return Schedule{}, err
+	stored := inZone(sched, nil)
+	if err := s.store.SetSchedule(ctx, key, stored, by); err != nil {
+		return nil, err
 	}
-	s.rec.setSchedule(key, &sched)
+	s.rec.setSchedule(key, stored)
 	return sched, nil
 }
 
@@ -107,7 +108,7 @@ func viewOf(job registeredJob, overview Overview, now time.Time) JobView {
 		MaxSilence: def.MaxSilence,
 		Runs:       overview.Runs[def.Key],
 	}
-	if override, ok := overview.Schedules[def.Key]; ok && override.Type == def.Schedule.Type {
+	if override, ok := overrideOf(def.Schedule, overview.Schedules[def.Key]); ok {
 		view.Schedule = override
 		view.ScheduleOverridden = true
 		view.MaxSilence = maxSilenceFor(def, override)

@@ -17,8 +17,8 @@ const (
 
 func testDefinitions() []jobs.Definition {
 	return []jobs.Definition{
-		{Key: testDaily, Kind: jobs.KindRun, Schedule: jobs.Daily(4, 0, "Europe/Berlin"), MaxSilence: 26 * time.Hour, Editable: true},
-		{Key: testInterval, Kind: jobs.KindPoller, Schedule: jobs.Every(time.Minute), MaxSilence: 5 * time.Minute,
+		{Key: testDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour, Editable: true},
+		{Key: testInterval, Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: time.Minute}, MaxSilence: 5 * time.Minute,
 			Editable: true, MinEvery: 10 * time.Second, MaxEvery: time.Hour},
 	}
 }
@@ -28,30 +28,30 @@ func TestRegistry_KnowsOnlyTheDefinitionsItWasGiven(t *testing.T) {
 
 	def, ok := reg.DefinitionOf(testDaily)
 	require.True(t, ok)
-	require.Equal(t, jobs.Daily(4, 0, "Europe/Berlin"), def.Schedule)
+	require.Equal(t, jobs.Daily{Hour: 4, Zone: berlinZone}, def.Schedule)
 	_, ok = reg.DefinitionOf(jobs.Key("notification_scheduler"))
 	require.False(t, ok, "no built-in catalog")
 }
 
 func TestRegistry_ListsInTheOrderGivenWithStartedFlags(t *testing.T) {
 	reg := jobs.NewRegistry(testDefinitions())
-	reg.MarkStartedWith(testInterval, jobs.Every(2*time.Minute), 8*time.Minute)
+	reg.MarkStartedWith(testInterval, jobs.Interval{Every: 2 * time.Minute}, 8*time.Minute)
 
 	listed := reg.Jobs()
 	require.Len(t, listed, 2)
 	require.Equal(t, testDaily, listed[0].Definition.Key)
 	require.False(t, listed[0].Started)
 	require.True(t, listed[1].Started)
-	require.Equal(t, jobs.Every(2*time.Minute), listed[1].Definition.Schedule)
+	require.Equal(t, jobs.Interval{Every: 2 * time.Minute}, listed[1].Definition.Schedule)
 }
 
 func TestValidateSchedule_KeepsTheZoneOfTheJobsOwnDefault(t *testing.T) {
 	def, _ := jobs.NewRegistry(testDefinitions()).DefinitionOf(testDaily)
 
-	got, err := jobs.ValidateSchedule(def, jobs.Schedule{Hour: 5, Minute: 15, Zone: "UTC"})
+	got, err := jobs.ValidateSchedule(def, jobs.ScheduleChange{Hour: 5, Minute: 15})
 
 	require.NoError(t, err)
-	require.Equal(t, jobs.Daily(5, 15, "Europe/Berlin"), got)
+	require.Equal(t, jobs.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, got)
 }
 
 func TestSingleLeader_RunsTheJobInPlace(t *testing.T) {

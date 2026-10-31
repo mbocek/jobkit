@@ -11,44 +11,39 @@ const (
 	KindPoller Kind = "poller"
 )
 
-type ScheduleType string
-
-const (
-	ScheduleInterval    ScheduleType = "interval"
-	ScheduleDaily       ScheduleType = "daily"
-	ScheduleMonthly     ScheduleType = "monthly"
-	ScheduleWorkingDays ScheduleType = "working_days"
-	SchedulePerTenant   ScheduleType = "per_tenant"
-)
-
-type Schedule struct {
-	Type         ScheduleType `json:"type"`
-	EverySeconds int          `json:"every_seconds,omitempty"`
-	Day          int          `json:"day,omitempty"`
-	Hour         int          `json:"hour"`
-	Minute       int          `json:"minute"`
-	Zone         string       `json:"zone,omitempty"`
+// Schedule is one of Interval, Daily, Monthly, WorkingDays or PerTenant.
+type Schedule interface {
+	sameKind(Schedule) bool
 }
 
-func Every(d time.Duration) Schedule {
-	return Schedule{Type: ScheduleInterval, EverySeconds: int(d / time.Second)}
+type Interval struct {
+	Every time.Duration
 }
 
-func Daily(hour, minute int, zone string) Schedule {
-	return Schedule{Type: ScheduleDaily, Hour: hour, Minute: minute, Zone: zone}
+// Daily, Monthly and WorkingDays read their hour in Zone; a nil Zone is UTC.
+type Daily struct {
+	Hour, Minute int
+	Zone         *time.Location
 }
 
-func Monthly(day, hour, minute int, zone string) Schedule {
-	return Schedule{Type: ScheduleMonthly, Day: day, Hour: hour, Minute: minute, Zone: zone}
+type Monthly struct {
+	Day, Hour, Minute int
+	Zone              *time.Location
 }
 
-func WorkingDays(hour, minute int, zone string) Schedule {
-	return Schedule{Type: ScheduleWorkingDays, Hour: hour, Minute: minute, Zone: zone}
+// WorkingDays and PerTenant describe a job that decides itself what is due; it runs on a fixed Job.Poll.
+type WorkingDays struct {
+	Hour, Minute int
+	Zone         *time.Location
 }
 
-func PerTenant() Schedule {
-	return Schedule{Type: SchedulePerTenant}
-}
+type PerTenant struct{}
+
+func (Interval) sameKind(s Schedule) bool    { _, ok := s.(Interval); return ok }
+func (Daily) sameKind(s Schedule) bool       { _, ok := s.(Daily); return ok }
+func (Monthly) sameKind(s Schedule) bool     { _, ok := s.(Monthly); return ok }
+func (WorkingDays) sameKind(s Schedule) bool { _, ok := s.(WorkingDays); return ok }
+func (PerTenant) sameKind(s Schedule) bool   { _, ok := s.(PerTenant); return ok }
 
 type Definition struct {
 	Key           Key

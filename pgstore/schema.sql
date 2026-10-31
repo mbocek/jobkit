@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS {schema}.job_pauses (
 
 CREATE TABLE IF NOT EXISTS {schema}.job_schedules (
     job           TEXT PRIMARY KEY,
-    -- Values must match the editable jobs.ScheduleType constants.
+    -- Values must match the type constants in pgstore/schedule.go.
     type          TEXT NOT NULL CHECK (type IN ('interval', 'daily', 'working_days', 'monthly')),
     every_seconds INT CHECK (every_seconds > 0),
     day           SMALLINT CHECK (day BETWEEN 1 AND 28),

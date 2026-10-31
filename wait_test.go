@@ -52,12 +52,20 @@ func (nopStore) ResetSchedule(context.Context, jobs.Key) (bool, error)          
 
 var _ jobs.Store = nopStore{}
 
-func berlin(t *testing.T) *time.Location {
-	t.Helper()
-	loc, err := time.LoadLocation("Europe/Berlin")
-	require.NoError(t, err)
+var (
+	berlinZone = mustLoadLocation("Europe/Berlin")
+	pragueZone = mustLoadLocation("Europe/Prague")
+)
+
+func mustLoadLocation(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
 	return loc
 }
+
+func berlin(*testing.T) *time.Location { return berlinZone }
 
 func TestWaitForCalendarRun_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -67,7 +75,7 @@ func TestWaitForCalendarRun_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := rec.WaitForCalendarRun(t.Context(), testDaily, jobs.Daily(4, 0, "Europe/Berlin"), time.Time{})
+			at, _ := rec.WaitForCalendarRun(t.Context(), testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}, time.Time{})
 			fired <- at
 		}()
 		synctest.Wait()
@@ -85,12 +93,12 @@ func TestWaitForCalendarRun_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := rec.WaitForCalendarRun(t.Context(), testDaily, jobs.Daily(4, 0, "Europe/Berlin"), time.Time{})
+			at, _ := rec.WaitForCalendarRun(t.Context(), testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}, time.Time{})
 			fired <- at
 		}()
 		synctest.Wait()
-		earlier := jobs.Daily(1, 1, "Europe/Berlin")
-		rec.SetSchedule(testDaily, &earlier)
+		earlier := jobs.Daily{Hour: 1, Minute: 1, Zone: berlinZone}
+		rec.SetSchedule(testDaily, earlier)
 		time.Sleep(time.Minute)
 
 		require.WithinDuration(t, time.Date(2026, 10, 29, 1, 1, 0, 0, loc), received(t, fired), 0)

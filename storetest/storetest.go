@@ -19,7 +19,6 @@ const (
 	KeyDaily    jobs.Key = "contract_daily"
 	KeyMonthly  jobs.Key = "contract_monthly"
 	KeyShift    jobs.Key = "contract_shift"
-	zone                 = "Europe/Prague"
 )
 
 // NewStore returns an empty store; each call must not see another call's writes.
@@ -37,7 +36,7 @@ func Run(t *testing.T, newStore NewStore) {
 		"last run ignores an interrupted run":         lastRunIgnoresInterrupted,
 		"a pause is replaced":                         pauseReplaced,
 		"resume reports whether the job was paused":   resumeReportsPaused,
-		"a schedule round-trips with type and zone":   scheduleRoundTrips,
+		"a schedule round-trips with its type":        scheduleRoundTrips,
 		"reset reports whether there was an override": resetReportsOverride,
 		"concurrent beats are safe":                   concurrentBeats,
 	}
@@ -202,33 +201,33 @@ func resumeReportsPaused(t *testing.T, s jobs.Store) {
 	require.Empty(t, paused)
 }
 
+// The core hands over an override without a zone and reads it in the zone of the job's default.
 func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Every(30*time.Minute), uuid.New()))
-	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily(5, 30, zone), uuid.Nil))
-	require.NoError(t, s.SetSchedule(ctx, KeyMonthly, jobs.Monthly(5, 2, 15, zone), uuid.Nil))
-	require.NoError(t, s.SetSchedule(ctx, KeyShift, jobs.WorkingDays(15, 0, "UTC"), uuid.Nil))
-
 	want := map[jobs.Key]jobs.Schedule{
-		KeyInterval: jobs.Every(30 * time.Minute),
-		KeyDaily:    jobs.Daily(5, 30, zone),
-		KeyMonthly:  jobs.Monthly(5, 2, 15, zone),
-		KeyShift:    jobs.WorkingDays(15, 0, "UTC"),
+		KeyInterval: jobs.Interval{Every: 30 * time.Minute},
+		KeyDaily:    jobs.Daily{Hour: 5, Minute: 30},
+		KeyMonthly:  jobs.Monthly{Day: 5, Hour: 2, Minute: 15},
+		KeyShift:    jobs.WorkingDays{Hour: 15},
 	}
+	for key, sched := range want {
+		require.NoError(t, s.SetSchedule(ctx, key, sched, uuid.New()))
+	}
+
 	got, err := s.Schedules(ctx)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.Equal(t, want, overview(t, s, 10).Schedules)
 
-	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily(6, 0, zone), uuid.Nil))
+	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily{Hour: 6}, uuid.Nil))
 	got, err = s.Schedules(ctx)
 	require.NoError(t, err)
-	require.Equal(t, jobs.Daily(6, 0, zone), got[KeyDaily], "a second change replaces the first")
+	require.Equal(t, jobs.Daily{Hour: 6}, got[KeyDaily], "a second change replaces the first")
 }
 
 func resetReportsOverride(t *testing.T, s jobs.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Every(30*time.Minute), uuid.Nil))
+	require.NoError(t, s.SetSchedule(ctx, KeyInterval, jobs.Interval{Every: 30 * time.Minute}, uuid.Nil))
 	was, err := s.ResetSchedule(ctx, KeyInterval)
 	require.NoError(t, err)
 	require.True(t, was)

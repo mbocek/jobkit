@@ -25,11 +25,11 @@ const (
 
 func schedulerDefinitions() []jobs.Definition {
 	return []jobs.Definition{
-		{Key: schedPoller, Kind: jobs.KindPoller, Schedule: jobs.Every(20 * time.Second), MaxSilence: 5 * time.Minute},
-		{Key: schedRun, Kind: jobs.KindRun, Schedule: jobs.Every(time.Hour), MaxSilence: 3 * time.Hour},
-		{Key: schedDaily, Kind: jobs.KindRun, Schedule: jobs.Daily(4, 0, "Europe/Berlin"), MaxSilence: 26 * time.Hour},
-		{Key: schedLeader, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.Every(20 * time.Second), MaxSilence: 5 * time.Minute},
-		{Key: schedShift, Kind: jobs.KindPoller, Schedule: jobs.WorkingDays(15, 0, "Europe/Berlin"), MaxSilence: 5 * time.Minute},
+		{Key: schedPoller, Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: 20 * time.Second}, MaxSilence: 5 * time.Minute},
+		{Key: schedRun, Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
+		{Key: schedDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
+		{Key: schedLeader, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.Interval{Every: 20 * time.Second}, MaxSilence: 5 * time.Minute},
+		{Key: schedShift, Kind: jobs.KindPoller, Schedule: jobs.WorkingDays{Hour: 15, Zone: berlinZone}, MaxSilence: 5 * time.Minute},
 	}
 }
 
@@ -329,8 +329,8 @@ func TestScheduler_LeaderElectedJobRunsThroughTheProvider(t *testing.T) {
 func TestScheduler_RegisterMarksTheJobStartedWithItsScheduleOverride(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		configured := jobs.Daily(6, 30, "Europe/Berlin")
-		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: &configured, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		configured := jobs.Daily{Hour: 6, Minute: 30, Zone: berlinZone}
+		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: configured, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
 			return jobs.Outcome{}
 		}})
 
@@ -359,6 +359,10 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 		require.Panics(t, func() {
 			h.sched.Register(jobs.Job{Key: schedPoller, Run: noop, Loop: func(context.Context, jobs.LoopJob) {}})
 		}, "both Run and Loop")
+		every := jobs.Interval{Every: time.Minute}
+		require.Panics(t, func() {
+			h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Loop: func(context.Context, jobs.LoopJob) {}})
+		}, "a pointer satisfies Schedule but is no schedule the scheduler knows")
 	})
 }
 

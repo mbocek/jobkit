@@ -1,9 +1,9 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"sync"
 	"time"
 )
 
@@ -12,41 +12,61 @@ var (
 	ErrScheduleInvalid     = errors.New("jobs: schedule out of range for this job")
 )
 
+// ScheduleChange is an admin's edit of a job's schedule; SetSchedule reads only the fields of the
+// job's own schedule type.
+type ScheduleChange struct {
+	Every             time.Duration
+	Day, Hour, Minute int
+}
+
 // maxSilenceFor stretches the job's silence budget in proportion to an interval longer than its
 // default. A job whose heartbeat does not follow its interval keeps its budget.
 func maxSilenceFor(def Definition, s Schedule) time.Duration {
-	if def.FixedSilence || s.Type != ScheduleInterval || def.Schedule.EverySeconds <= 0 ||
-		s.EverySeconds <= def.Schedule.EverySeconds {
+	every, defEvery := intervalOf(s), intervalOf(def.Schedule)
+	if def.FixedSilence || defEvery <= 0 || every <= defEvery {
 		return def.MaxSilence
 	}
-	return def.MaxSilence * time.Duration(s.EverySeconds) / time.Duration(def.Schedule.EverySeconds)
+	stretch, base := int64(every/time.Second), int64(defEvery/time.Second)
+	return time.Duration(int64(def.MaxSilence) * stretch / base)
+}
+
+// intervalOf is zero for a schedule that is not an Interval.
+func intervalOf(s Schedule) time.Duration {
+	if i, ok := s.(Interval); ok {
+		return i.Every
+	}
+	return 0
 }
 
 // validateSchedule returns the override as it is stored: the job's own type, calendar times in the
-// zone of the job's default schedule, every field outside that type zeroed.
-func validateSchedule(def Definition, in Schedule) (Schedule, error) {
+// zone of the job's default schedule.
+func validateSchedule(def Definition, in ScheduleChange) (Schedule, error) {
 	if !def.Editable {
-		return Schedule{}, ErrScheduleNotEditable
+		return nil, ErrScheduleNotEditable
 	}
-	switch def.Schedule.Type {
-	case ScheduleInterval:
-		every := time.Duration(in.EverySeconds) * time.Second
-		if every < def.MinEvery || every > def.MaxEvery || (def.EveryStep > 0 && every%def.EveryStep != 0) {
-			return Schedule{}, ErrScheduleInvalid
+	switch d := def.Schedule.(type) {
+	case Interval:
+		if in.Every < def.MinEvery || in.Every > def.MaxEvery || (def.EveryStep > 0 && in.Every%def.EveryStep != 0) {
+			return nil, ErrScheduleInvalid
 		}
-		return Every(every), nil
-	case ScheduleDaily, ScheduleWorkingDays:
+		return Interval{Every: in.Every}, nil
+	case Daily:
 		if !validClock(in.Hour, in.Minute) {
-			return Schedule{}, ErrScheduleInvalid
+			return nil, ErrScheduleInvalid
 		}
-		return Schedule{Type: def.Schedule.Type, Hour: in.Hour, Minute: in.Minute, Zone: def.Schedule.Zone}, nil
-	case ScheduleMonthly:
+		return Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
+	case WorkingDays:
+		if !validClock(in.Hour, in.Minute) {
+			return nil, ErrScheduleInvalid
+		}
+		return WorkingDays{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
+	case Monthly:
 		if !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {
-			return Schedule{}, ErrScheduleInvalid
+			return nil, ErrScheduleInvalid
 		}
-		return Monthly(in.Day, in.Hour, in.Minute, def.Schedule.Zone), nil
+		return Monthly{Day: in.Day, Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
 	default:
-		return Schedule{}, ErrScheduleNotEditable
+		return nil, ErrScheduleNotEditable
 	}
 }
 
@@ -54,48 +74,71 @@ func validClock(hour, minute int) bool {
 	return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
 }
 
-var (
-	zoneMu    sync.Mutex
-	zoneCache = map[string]*time.Location{}
-)
-
-func zone(name string) *time.Location {
-	if name == "" || name == "UTC" {
-		return time.UTC
+// overrideOf is the stored override in force for a job whose default is def, in def's zone: the
+// store keeps no zone, and an override of another type, left by an older release, does not apply.
+func overrideOf(def, stored Schedule) (Schedule, bool) {
+	if stored == nil || !def.sameKind(stored) {
+		return nil, false
 	}
-	zoneMu.Lock()
-	defer zoneMu.Unlock()
-	if loc, ok := zoneCache[name]; ok {
-		return loc
-	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		loc = time.UTC
-	}
-	zoneCache[name] = loc
-	return loc
+	return inZone(stored, zoneOf(def)), true
 }
 
-// nextCalendarRun is the first occurrence of a daily or monthly schedule after anchor. An occurrence
-// on the same day (daily) or month (monthly) as lastFired is skipped: moving the time later after
-// today's run must not run the job twice today. A zero lastFired skips nothing.
-func nextCalendarRun(s Schedule, anchor, lastFired time.Time) time.Time {
-	loc := zone(s.Zone)
-	a := anchor.In(loc)
-	switch s.Type {
-	case ScheduleMonthly:
-		for i := 0; ; i++ {
-			c := time.Date(a.Year(), a.Month()+time.Month(i), s.Day, s.Hour, s.Minute, 0, 0, loc)
-			if c.After(anchor) && !sameMonth(c, lastFired, loc) {
-				return c
-			}
-		}
+func zoneOf(s Schedule) *time.Location {
+	switch v := s.(type) {
+	case Daily:
+		return v.Zone
+	case Monthly:
+		return v.Zone
+	case WorkingDays:
+		return v.Zone
 	default:
-		for i := 0; ; i++ {
-			c := time.Date(a.Year(), a.Month(), a.Day()+i, s.Hour, s.Minute, 0, 0, loc)
-			if c.After(anchor) && !sameDay(c, lastFired, loc) {
-				return c
-			}
+		return nil
+	}
+}
+
+func inZone(s Schedule, loc *time.Location) Schedule {
+	switch v := s.(type) {
+	case Daily:
+		v.Zone = loc
+		return v
+	case Monthly:
+		v.Zone = loc
+		return v
+	case WorkingDays:
+		v.Zone = loc
+		return v
+	default:
+		return s
+	}
+}
+
+// calendar is a schedule the scheduler fires itself at its occurrences.
+type calendar interface {
+	Schedule
+	// next is the first occurrence after anchor. One on the same day (month) as lastFired is skipped:
+	// moving the time later after today's run must not run the job twice today. A zero lastFired
+	// skips nothing.
+	next(anchor, lastFired time.Time) time.Time
+}
+
+func (d Daily) next(anchor, lastFired time.Time) time.Time {
+	loc := cmp.Or(d.Zone, time.UTC)
+	a := anchor.In(loc)
+	for i := 0; ; i++ {
+		c := time.Date(a.Year(), a.Month(), a.Day()+i, d.Hour, d.Minute, 0, 0, loc)
+		if c.After(anchor) && !sameDay(c, lastFired, loc) {
+			return c
+		}
+	}
+}
+
+func (m Monthly) next(anchor, lastFired time.Time) time.Time {
+	loc := cmp.Or(m.Zone, time.UTC)
+	a := anchor.In(loc)
+	for i := 0; ; i++ {
+		c := time.Date(a.Year(), a.Month()+time.Month(i), m.Day, m.Hour, m.Minute, 0, 0, loc)
+		if c.After(anchor) && !sameMonth(c, lastFired, loc) {
+			return c
 		}
 	}
 }
@@ -127,10 +170,14 @@ func (r *recorder) scheduleFor(key Key, def Schedule) Schedule {
 	}
 	r.settingsMu.RLock()
 	defer r.settingsMu.RUnlock()
-	if s, ok := r.schedules[key]; ok && s.Type == def.Type {
+	if s, ok := overrideOf(def, r.schedules[key]); ok {
 		return s
 	}
 	return def
+}
+
+func (r *recorder) calendarFor(key Key, def calendar) calendar {
+	return r.scheduleFor(key, def).(calendar) //nolint:forcetypeassert // overrideOf keeps def's type
 }
 
 func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
@@ -139,8 +186,8 @@ func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
 	}
 	r.settingsMu.RLock()
 	defer r.settingsMu.RUnlock()
-	if s, ok := r.schedules[key]; ok && s.Type == ScheduleInterval && s.EverySeconds > 0 {
-		return time.Duration(s.EverySeconds) * time.Second
+	if every := intervalOf(r.schedules[key]); every > 0 {
+		return every
 	}
 	return def
 }
@@ -162,10 +209,10 @@ func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Durati
 // occurrence as lastFired and derive what the run covers from it, not from the wall clock: a wake
 // delayed past midnight still belongs to the day before. Only an occurrence that falls while it
 // waits fires; an earlier time set mid-wait is not caught up.
-func (r *recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
+func (r *recorder) waitForCalendarRun(ctx context.Context, key Key, def calendar, lastFired time.Time) (time.Time, bool) {
 	anchor := time.Now()
 	for {
-		next := nextCalendarRun(r.scheduleFor(key, def), anchor, lastFired)
+		next := r.calendarFor(key, def).next(anchor, lastFired)
 		now := time.Now()
 		if !next.After(now) {
 			return next, true

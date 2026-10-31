@@ -2,24 +2,38 @@ package pgstore
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
 	"edumeal-api/pkg/jobs"
 )
 
+// The type values must match the CHECK on job_schedules.type.
+const (
+	typeInterval    = "interval"
+	typeDaily       = "daily"
+	typeMonthly     = "monthly"
+	typeWorkingDays = "working_days"
+)
+
+// SetSchedule leaves the zone column empty: an override is read in the zone of the job's default.
 func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, sched jobs.Schedule, by uuid.UUID) error {
 	var byPtr *uuid.UUID
 	if by != uuid.Nil {
 		byPtr = &by
 	}
-	every, day, hour, minute := scheduleColumns(sched)
-	_, err := s.pool.Exec(ctx, s.sql(`
+	row, err := scheduleColumns(sched)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, s.sql(`
 		INSERT INTO {schema}.job_schedules (job, type, every_seconds, day, hour, minute, zone, changed_by, changed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+		VALUES ($1, $2, $3, $4, $5, $6, '', $7, now())
 		ON CONFLICT (job) DO UPDATE SET type = $2, every_seconds = $3, day = $4, hour = $5, minute = $6,
-			zone = $7, changed_by = $8, changed_at = now()`),
-		string(key), string(sched.Type), every, day, hour, minute, sched.Zone, byPtr)
+			zone = '', changed_by = $7, changed_at = now()`),
+		string(key), row.typ, row.every, row.day, row.hour, row.minute, byPtr)
 	return err
 }
 
@@ -32,14 +46,25 @@ func (s *Store) ResetSchedule(ctx context.Context, key jobs.Key) (bool, error) {
 	return tag.RowsAffected() > 0, nil
 }
 
-func scheduleColumns(s jobs.Schedule) (every, day, hour, minute *int) {
-	switch s.Type {
-	case jobs.ScheduleInterval:
-		return &s.EverySeconds, nil, nil, nil
-	case jobs.ScheduleMonthly:
-		return nil, &s.Day, &s.Hour, &s.Minute
+// scheduleRow leaves nil the columns the type does not use, as the CHECK on job_schedules requires.
+type scheduleRow struct {
+	typ                      string
+	every, day, hour, minute *int
+}
+
+func scheduleColumns(sched jobs.Schedule) (scheduleRow, error) {
+	switch v := sched.(type) {
+	case jobs.Interval:
+		seconds := int(v.Every / time.Second)
+		return scheduleRow{typ: typeInterval, every: &seconds}, nil
+	case jobs.Daily:
+		return scheduleRow{typ: typeDaily, hour: &v.Hour, minute: &v.Minute}, nil
+	case jobs.WorkingDays:
+		return scheduleRow{typ: typeWorkingDays, hour: &v.Hour, minute: &v.Minute}, nil
+	case jobs.Monthly:
+		return scheduleRow{typ: typeMonthly, day: &v.Day, hour: &v.Hour, minute: &v.Minute}, nil
 	default:
-		return nil, nil, &s.Hour, &s.Minute
+		return scheduleRow{}, fmt.Errorf("pgstore: a %T schedule cannot be stored", sched)
 	}
 }
 
@@ -47,7 +72,7 @@ func scheduleColumns(s jobs.Schedule) (every, day, hour, minute *int) {
 // migration that backfills the type runs.
 func (s *Store) Schedules(ctx context.Context) (map[jobs.Key]jobs.Schedule, error) {
 	rows, err := s.pool.Query(ctx, s.sql(`
-		SELECT job, type, coalesce(every_seconds, 0), coalesce(day, 0), coalesce(hour, 0), coalesce(minute, 0), zone
+		SELECT job, type, coalesce(every_seconds, 0), coalesce(day, 0), coalesce(hour, 0), coalesce(minute, 0)
 		FROM {schema}.job_schedules
 		WHERE type IS NOT NULL`))
 	if err != nil {
@@ -57,11 +82,30 @@ func (s *Store) Schedules(ctx context.Context) (map[jobs.Key]jobs.Schedule, erro
 	out := map[jobs.Key]jobs.Schedule{}
 	for rows.Next() {
 		var key jobs.Key
-		var sched jobs.Schedule
-		if err := rows.Scan(&key, &sched.Type, &sched.EverySeconds, &sched.Day, &sched.Hour, &sched.Minute, &sched.Zone); err != nil {
+		var typ string
+		var every, day, hour, minute int
+		if err := rows.Scan(&key, &typ, &every, &day, &hour, &minute); err != nil {
 			return nil, err
 		}
-		out[key] = sched
+		if sched := scheduleOf(typ, every, day, hour, minute); sched != nil {
+			out[key] = sched
+		}
 	}
 	return out, rows.Err()
+}
+
+// scheduleOf is nil for a type this release does not know.
+func scheduleOf(typ string, everySeconds, day, hour, minute int) jobs.Schedule {
+	switch typ {
+	case typeInterval:
+		return jobs.Interval{Every: time.Duration(everySeconds) * time.Second}
+	case typeDaily:
+		return jobs.Daily{Hour: hour, Minute: minute}
+	case typeWorkingDays:
+		return jobs.WorkingDays{Hour: hour, Minute: minute}
+	case typeMonthly:
+		return jobs.Monthly{Day: day, Hour: hour, Minute: minute}
+	default:
+		return nil
+	}
 }

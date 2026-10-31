@@ -253,7 +253,7 @@ func TestRecorder_RefreshPicksUpScheduleOverrides(t *testing.T) {
 	ctx := context.Background()
 	require.Equal(t, 24*time.Hour, rec.EveryFor(recCleanup, 24*time.Hour))
 
-	require.NoError(t, store.SetSchedule(ctx, recCleanup, jobs.Every(15*time.Minute), uuid.Nil))
+	require.NoError(t, store.SetSchedule(ctx, recCleanup, jobs.Interval{Every: 15 * time.Minute}, uuid.Nil))
 	require.NoError(t, rec.RefreshSettings(ctx))
 	require.Equal(t, 15*time.Minute, rec.EveryFor(recCleanup, 24*time.Hour))
 
@@ -266,8 +266,8 @@ func TestRecorder_WaitForIntervalFollowsAShorterOverride(t *testing.T) {
 		start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 		travelTo(start)
 		rec, _ := newMemRecorder()
-		override := jobs.Every(time.Minute)
-		rec.SetSchedule(recCleanup, &override)
+		override := jobs.Interval{Every: time.Minute}
+		rec.SetSchedule(recCleanup, override)
 
 		done := make(chan bool, 1)
 		go func() { done <- rec.WaitForInterval(context.Background(), recCleanup, 24*time.Hour, start) }()

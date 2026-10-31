@@ -23,7 +23,7 @@ test an implementation runs against; the Postgres implementations beside it pass
 
 ```go
 catalog := []jobs.Definition{
-	{Key: "cleanup", Kind: jobs.KindRun, Schedule: jobs.Every(time.Hour), MaxSilence: 3 * time.Hour},
+	{Key: "cleanup", Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
 }
 scheduler := jobs.New(jobs.Config{
 	Catalog: catalog,
@@ -50,8 +50,9 @@ A `Definition` is the job as the application knows it, whether or not this proce
 
 - `Kind` decides what a cycle leaves behind. A `KindPoller` job records a heartbeat, a `KindRun` job
   a run (with `Items` when it counts something).
-- `Schedule` is the default: `Every(d)`, `Daily(h, m, zone)` or `Monthly(day, h, m, zone)`.
-  `WorkingDays(h, m, zone)` and `PerTenant()` describe a job that decides for itself what is due;
+- `Schedule` is the default, one of the schedule values: `Interval{Every}`, `Daily{Hour, Minute,
+  Zone}` or `Monthly{Day, Hour, Minute, Zone}`; a nil `Zone` is UTC. `WorkingDays{Hour, Minute,
+  Zone}` and `PerTenant{}` describe a job that decides for itself what is due;
   it runs on a fixed `Job.Poll`.
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
@@ -111,7 +112,7 @@ The overview and the switches an admin page needs are methods on the `Scheduler`
 | `Overview(ctx, runsPerJob)` | `[]JobView`, every job of the catalog in its order |
 | `Pause(ctx, key, reason, by)` | the reason as stored (trimmed); `ErrReasonRequired`, `ErrReasonTooLong`, `ErrReasonInvalid` |
 | `Resume(ctx, key)` | whether the job was paused |
-| `SetSchedule(ctx, key, schedule, by)` | the override as stored; `ErrScheduleNotEditable`, `ErrScheduleInvalid` |
+| `SetSchedule(ctx, key, change, by)` | the override in force, in the zone of the job's default; `ErrScheduleNotEditable`, `ErrScheduleInvalid` |
 | `ResetSchedule(ctx, key)` | whether there was an override |
 
 Each of them answers `ErrUnknownJob` for a key outside the catalog. A change applies on this
@@ -138,7 +139,8 @@ func TestContract(t *testing.T) {
 }
 ```
 
-The core validates a pause reason and a schedule before it hands them over, and ignores a stored
+The core validates a pause reason and a schedule before it hands them over, hands a schedule over
+without its zone (it reads the override in the zone of the job's default), and ignores a stored
 schedule whose type is not the job's, so a store keeps what it is given and needs no catalog.
 `WriteRun` stores the run, updates the job's status and drops its runs older than the retention in
 one step. `memstore` is the shortest complete implementation.

@@ -16,7 +16,7 @@ import (
 func Example() {
 	const cleanup jobs.Key = "cleanup"
 	catalog := []jobs.Definition{
-		{Key: cleanup, Kind: jobs.KindRun, Schedule: jobs.Every(time.Hour), MaxSilence: 3 * time.Hour},
+		{Key: cleanup, Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
 	}
 	store := memstore.New()
 	scheduler := jobs.New(jobs.Config{Catalog: catalog, Store: store, Host: "host-1", Log: slog.New(slog.DiscardHandler)})

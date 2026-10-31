@@ -9,16 +9,11 @@ import (
 	"edumeal-api/pkg/jobs"
 )
 
-func prague(t *testing.T) *time.Location {
-	t.Helper()
-	loc, err := time.LoadLocation("Europe/Prague")
-	require.NoError(t, err)
-	return loc
-}
+func prague(*testing.T) *time.Location { return pragueZone }
 
 func TestNextCalendarRun_DailyLaterTodayOrTomorrow(t *testing.T) {
 	loc := prague(t)
-	s := jobs.Daily(3, 0, "Europe/Prague")
+	s := jobs.Daily{Hour: 3, Zone: pragueZone}
 
 	at2 := time.Date(2026, 10, 29, 2, 0, 0, 0, loc)
 	require.Equal(t, time.Date(2026, 10, 29, 3, 0, 0, 0, loc), jobs.NextCalendarRun(s, at2, time.Time{}))
@@ -31,7 +26,7 @@ func TestNextCalendarRun_DailyLaterTodayOrTomorrow(t *testing.T) {
 func TestNextCalendarRun_MovingTheTimeLaterTodaySkipsToTomorrow(t *testing.T) {
 	loc := prague(t)
 	firedAt := time.Date(2026, 10, 29, 3, 0, 5, 0, loc)
-	moved := jobs.Daily(5, 0, "Europe/Prague")
+	moved := jobs.Daily{Hour: 5, Zone: pragueZone}
 
 	next := jobs.NextCalendarRun(moved, time.Date(2026, 10, 29, 4, 0, 0, 0, loc), firedAt)
 
@@ -40,7 +35,7 @@ func TestNextCalendarRun_MovingTheTimeLaterTodaySkipsToTomorrow(t *testing.T) {
 
 func TestNextCalendarRun_KeepsPragueWallClockAcrossDST(t *testing.T) {
 	loc := prague(t)
-	s := jobs.Daily(3, 0, "Europe/Prague")
+	s := jobs.Daily{Hour: 3, Zone: pragueZone}
 
 	// The night of 25 October 2026 the clocks go back; 03:00 must stay 03:00 Prague.
 	next := jobs.NextCalendarRun(s, time.Date(2026, 10, 24, 12, 0, 0, 0, loc), time.Time{})
@@ -50,20 +45,20 @@ func TestNextCalendarRun_KeepsPragueWallClockAcrossDST(t *testing.T) {
 
 func TestNextCalendarRun_MonthlySkipsTheMonthItAlreadyFiredIn(t *testing.T) {
 	loc := prague(t)
-	s := jobs.Monthly(2, 1, 0, "Europe/Prague")
+	s := jobs.Monthly{Day: 2, Hour: 1, Zone: pragueZone}
 
 	require.Equal(t, time.Date(2026, 11, 2, 1, 0, 0, 0, loc),
 		jobs.NextCalendarRun(s, time.Date(2026, 10, 29, 12, 0, 0, 0, loc), time.Time{}))
 
 	firedOct := time.Date(2026, 10, 2, 1, 0, 0, 0, loc)
-	movedTo15th := jobs.Monthly(15, 1, 0, "Europe/Prague")
+	movedTo15th := jobs.Monthly{Day: 15, Hour: 1, Zone: pragueZone}
 	require.Equal(t, time.Date(2026, 11, 15, 1, 0, 0, 0, loc),
 		jobs.NextCalendarRun(movedTo15th, time.Date(2026, 10, 10, 0, 0, 0, 0, loc), firedOct))
 }
 
 func TestNextCalendarRun_MonthlyRollsOverTheYear(t *testing.T) {
 	loc := prague(t)
-	s := jobs.Monthly(2, 1, 0, "Europe/Prague")
+	s := jobs.Monthly{Day: 2, Hour: 1, Zone: pragueZone}
 
 	require.Equal(t, time.Date(2027, 1, 2, 1, 0, 0, 0, loc),
 		jobs.NextCalendarRun(s, time.Date(2026, 12, 3, 0, 0, 0, 0, loc), time.Time{}))
@@ -71,7 +66,7 @@ func TestNextCalendarRun_MonthlyRollsOverTheYear(t *testing.T) {
 
 func TestNextCalendarRun_LateWakeKeepsTheOccurrenceItWokeFor(t *testing.T) {
 	loc := prague(t)
-	s := jobs.Daily(23, 59, "Europe/Prague")
+	s := jobs.Daily{Hour: 23, Minute: 59, Zone: pragueZone}
 	occurrence := time.Date(2026, 10, 29, 23, 59, 0, 0, loc)
 
 	// The caller stores the occurrence, not the late wake at 00:00:30, so the next day still runs.

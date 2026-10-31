@@ -60,7 +60,7 @@ func TestScheduler_RefusesAJobOutsideTheCatalog(t *testing.T) {
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
 		_, err = h.sched.Resume(ctx, unknown)
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
-		_, err = h.sched.SetSchedule(ctx, unknown, jobs.Every(time.Minute), uuid.Nil)
+		_, err = h.sched.SetSchedule(ctx, unknown, jobs.ScheduleChange{Every: time.Minute}, uuid.Nil)
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
 		_, err = h.sched.ResetSchedule(ctx, unknown)
 		require.ErrorIs(t, err, jobs.ErrUnknownJob)
@@ -129,15 +129,15 @@ func TestScheduler_SetScheduleStoresTheValidatedOverrideAndAppliesIt(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 
-		stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobs.Schedule{Hour: 5, Minute: 15, Zone: "UTC"}, uuid.Nil)
+		stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobs.ScheduleChange{Hour: 5, Minute: 15}, uuid.Nil)
 
 		require.NoError(t, err)
-		require.Equal(t, jobs.Daily(5, 15, "Europe/Berlin"), stored, "the zone stays the job's own")
-		require.Equal(t, stored, h.rec.ScheduleFor(testDaily, jobs.Daily(4, 0, "Europe/Berlin")))
+		require.Equal(t, jobs.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, stored, "the zone stays the job's own")
+		require.Equal(t, stored, h.rec.ScheduleFor(testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}))
 		view := h.view(t, testDaily)
 		require.True(t, view.ScheduleOverridden)
 		require.Equal(t, stored, view.Schedule)
-		require.Equal(t, jobs.Daily(4, 0, "Europe/Berlin"), view.Definition.Schedule, "the default stays readable")
+		require.Equal(t, jobs.Daily{Hour: 4, Zone: berlinZone}, view.Definition.Schedule, "the default stays readable")
 	})
 }
 
@@ -145,7 +145,7 @@ func TestScheduler_SetScheduleOutOfRangeChangesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.Every(2*time.Hour), uuid.Nil)
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 2 * time.Hour}, uuid.Nil)
 
 		require.ErrorIs(t, err, jobs.ErrScheduleInvalid)
 		require.False(t, h.view(t, testInterval).ScheduleOverridden)
@@ -156,7 +156,7 @@ func TestScheduler_ResetScheduleReturnsTheJobToItsDefault(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		ctx := t.Context()
-		_, err := h.sched.SetSchedule(ctx, testInterval, jobs.Every(10*time.Minute), uuid.Nil)
+		_, err := h.sched.SetSchedule(ctx, testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
 		require.NoError(t, err)
 
 		removed, err := h.sched.ResetSchedule(ctx, testInterval)
@@ -189,7 +189,7 @@ func TestScheduler_OverviewOverrideStretchesTheSilenceBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		h.register(testInterval)
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.Every(10*time.Minute), uuid.Nil)
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
 		require.NoError(t, err)
 		h.rec.Beat(t.Context(), testInterval, nil)
 
@@ -246,7 +246,7 @@ func TestScheduler_OverviewCarriesStatusRunsAndHealthOfAFailedRun(t *testing.T) 
 func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.Every(10*time.Minute), uuid.Nil)
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
 		require.NoError(t, err)
 		got := make(chan jobs.Schedule, 1)
 		h.sched.Register(jobs.Job{Key: testInterval, Poll: time.Minute, RunAtStart: true,
@@ -263,6 +263,6 @@ func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 		h.sched.Start(ctx, wg.Go)
 		t.Cleanup(func() { cancel(); wg.Wait() })
 
-		require.Equal(t, jobs.Every(10*time.Minute), <-got, "a polled job decides what is due from the admin's interval")
+		require.Equal(t, jobs.Interval{Every: 10 * time.Minute}, <-got, "a polled job decides what is due from the admin's interval")
 	})
 }

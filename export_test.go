@@ -15,14 +15,16 @@ type (
 	SingleLeader  = singleLeader
 )
 
-var NextCalendarRun = nextCalendarRun
+func NextCalendarRun(s Schedule, anchor, lastFired time.Time) time.Time {
+	return s.(calendar).next(anchor, lastFired)
+}
 
 func (r *Recorder) WaitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
 	return r.waitForInterval(ctx, key, def, since)
 }
 
 func (r *Recorder) WaitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
-	return r.waitForCalendarRun(ctx, key, def, lastFired)
+	return r.waitForCalendarRun(ctx, key, def.(calendar), lastFired)
 }
 
 func (r *Recorder) LastRunAt(ctx context.Context, key Key) time.Time {
@@ -94,7 +96,7 @@ func (r *Recorder) SetPaused(key Key, paused bool) {
 	r.setPaused(key, paused)
 }
 
-func (r *Recorder) SetSchedule(key Key, s *Schedule) {
+func (r *Recorder) SetSchedule(key Key, s Schedule) {
 	r.setSchedule(key, s)
 }
 

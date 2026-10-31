@@ -4,8 +4,6 @@ package pgstore_test
 
 import "edumeal-api/pkg/jobs"
 
-const pragueZone = "Europe/Prague"
-
 const (
 	keyNotificationScheduler jobs.Key = "notification_scheduler"
 	keyEmailAuditCleanup     jobs.Key = "email_audit_cleanup"
