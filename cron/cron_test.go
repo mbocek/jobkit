@@ -196,22 +196,6 @@ func TestScheduler_ACronScheduleIsNotEditableByAnAdmin(t *testing.T) {
 	require.Panics(t, func() { newScheduler(true) }, "the admin page would offer an edit the API refuses")
 }
 
-func TestScheduler_RefusesACronScheduleInPlaceOfAnEditableOne(t *testing.T) {
-	scheduler := jobs.New(jobs.Config{
-		Catalog: []jobs.Definition{{Key: reportKey, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: prague}, MaxSilence: 26 * time.Hour, Editable: true}},
-		Store:   memstore.New(),
-		Log:     slog.New(slog.DiscardHandler),
-	})
-	noop := jobs.Periodic{Do: func(context.Context, jobs.Cycle) error { return nil }}
-
-	require.Panics(t, func() {
-		scheduler.Register(jobs.Job{Key: reportKey, Schedule: cron.MustParse("0 4 * * *", prague), Runner: noop})
-	}, "the admin would save a daily override the job never reads")
-	require.NotPanics(t, func() {
-		scheduler.Register(jobs.Job{Key: reportKey, Schedule: jobs.Daily{Hour: 6, Zone: prague}, Runner: noop})
-	})
-}
-
 func ExampleParse() {
 	weekdays, err := cron.Parse("30 4 * * 1-5", prague)
 	if err != nil {

@@ -7,14 +7,12 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
+// Job is a runner for one entry of the catalog, which alone defines the job.
 type Job struct {
-	Key        Key
-	Runner     Runner
-	Schedule   Schedule      // nil keeps the catalog's schedule
-	MaxSilence time.Duration // zero keeps the catalog's silence budget
+	Key    Key
+	Runner Runner
 }
 
 // Runner runs a job for as long as ctx lives, and stops soon after it ends: a leader-elected job's
@@ -59,7 +57,7 @@ type Scheduler struct {
 
 type scheduledJob struct {
 	runner Runner
-	def    Definition // Schedule and MaxSilence already replaced by the job's
+	def    Definition
 }
 
 // New panics on a catalog entry that is Editable on a schedule an admin cannot change: that is a
@@ -103,15 +101,6 @@ func (s *Scheduler) Register(job Job) {
 	if job.Runner == nil {
 		panic(fmt.Sprintf("jobs: %q has no Runner", job.Key))
 	}
-	if job.MaxSilence < 0 {
-		panic(fmt.Sprintf("jobs: %q has a negative MaxSilence", job.Key))
-	}
-	if job.Schedule != nil {
-		if def.Editable && !sameType(job.Schedule, def.Schedule) {
-			panic(fmt.Sprintf("jobs: %q is Editable as %T, but registers a %T schedule an admin's override would not apply to", job.Key, def.Schedule, job.Schedule))
-		}
-		def.Schedule = job.Schedule
-	}
 	if def.Schedule == nil {
 		panic(fmt.Sprintf("jobs: %q has no schedule", job.Key))
 	}
@@ -122,9 +111,6 @@ func (s *Scheduler) Register(job Job) {
 	}
 	if f, ok := job.Runner.(FixedSilence); ok {
 		def.fixedSilence = f.FixedSilence()
-	}
-	if job.MaxSilence > 0 {
-		def.MaxSilence = job.MaxSilence
 	}
 	s.reg.markStarted(def)
 	s.jobs = append(s.jobs, scheduledJob{runner: job.Runner, def: def})

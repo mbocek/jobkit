@@ -68,13 +68,15 @@ because it beats on every poll whatever the interval.
 
 ## A job
 
+The catalog alone defines a job; `Register` only hands it a runner. A default that comes from the
+application's configuration (an interval, a send time) belongs in the catalog, which the
+application then builds from that configuration, so a job not running on this process still shows
+the schedule it would run on.
+
 ```go
 jobs.Job{
-	Key:        "report_send",
-	Runner:     jobs.Periodic{...}, // or the job's own loop, see below
-	Schedule:   nil,                // replaces the catalog's default, e.g. an interval from config;
-	                                // of the same type when the job is Editable
-	MaxSilence: 0,                  // replaces the catalog's budget, with Schedule
+	Key:    "report_send",
+	Runner: jobs.Periodic{...}, // or the job's own loop, see below
 }
 
 jobs.Periodic{

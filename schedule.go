@@ -86,14 +86,10 @@ func validClock(hour, minute int) bool {
 // overrideOf is the stored override in force for a job whose default is def, in def's zone: the
 // store keeps no zone, and an override of another type, left by an older release, does not apply.
 func overrideOf(def, stored Schedule) (Schedule, bool) {
-	if stored == nil || !sameType(def, stored) {
+	if stored == nil || reflect.TypeOf(def) != reflect.TypeOf(stored) {
 		return nil, false
 	}
 	return inZone(stored, zoneOf(def)), true
-}
-
-func sameType(a, b Schedule) bool {
-	return reflect.TypeOf(a) == reflect.TypeOf(b)
 }
 
 func zoneOf(s Schedule) *time.Location {

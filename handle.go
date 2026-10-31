@@ -11,7 +11,7 @@ import (
 // value records nothing, is never paused and runs on no schedule, which is what a unit test of a
 // runner passes.
 type Handle struct {
-	def      Definition // Schedule and MaxSilence already replaced by the job's
+	def      Definition
 	rec      *recorder
 	settings *settingsCache
 	log      *slog.Logger

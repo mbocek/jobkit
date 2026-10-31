@@ -30,7 +30,7 @@ func newRegistry(defs []Definition) *registry {
 	return r
 }
 
-// markStarted takes def as the job runs, its own Schedule and MaxSilence in place of the catalog's.
+// markStarted takes def with what its runner told Register.
 func (r *registry) markStarted(def Definition) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

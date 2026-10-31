@@ -22,6 +22,9 @@ const (
 	schedDaily  jobs.Key = "sched_daily"
 	schedLeader jobs.Key = "sched_leader"
 	schedShift  jobs.Key = "sched_shift"
+	schedZero   jobs.Key = "sched_zero"
+	schedPtr    jobs.Key = "sched_pointer"
+	schedNever  jobs.Key = "sched_exhausted"
 )
 
 func schedulerDefinitions() []jobs.Definition {
@@ -31,6 +34,9 @@ func schedulerDefinitions() []jobs.Definition {
 		{Key: schedDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
 		{Key: schedLeader, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.Interval{Every: 20 * time.Second}, MaxSilence: 5 * time.Minute},
 		{Key: schedShift, Kind: jobs.KindPoller, Schedule: jobs.WorkingDays{Hour: 15, Zone: berlinZone}, MaxSilence: 5 * time.Minute},
+		{Key: schedZero, Kind: jobs.KindPoller, Schedule: jobs.Interval{}, MaxSilence: 5 * time.Minute},
+		{Key: schedPtr, Kind: jobs.KindPoller, Schedule: &jobs.Interval{Every: time.Minute}, MaxSilence: 5 * time.Minute},
+		{Key: schedNever, Kind: jobs.KindRun, Schedule: exhausted{}, MaxSilence: 26 * time.Hour},
 	}
 }
 
@@ -335,11 +341,10 @@ func TestScheduler_LeaderElectedJobRunsThroughTheProvider(t *testing.T) {
 	})
 }
 
-func TestScheduler_RegisterMarksTheJobStartedWithItsScheduleOverride(t *testing.T) {
+func TestScheduler_RegisterMarksTheJobStartedWithItsCatalogDefinition(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		configured := jobs.Daily{Hour: 6, Minute: 30, Zone: berlinZone}
-		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: configured, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error {
+		h.sched.Register(jobs.Job{Key: schedDaily, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error {
 			return nil
 		}}})
 
@@ -347,8 +352,8 @@ func TestScheduler_RegisterMarksTheJobStartedWithItsScheduleOverride(t *testing.
 			switch j.Definition.Key {
 			case schedDaily:
 				require.True(t, j.Started)
-				require.Equal(t, configured, j.Definition.Schedule)
-				require.Equal(t, 26*time.Hour, j.Definition.MaxSilence, "the catalog's silence budget stays")
+				require.Equal(t, jobs.Daily{Hour: 4, Zone: berlinZone}, j.Definition.Schedule)
+				require.Equal(t, 26*time.Hour, j.Definition.MaxSilence)
 			case schedPoller:
 				require.False(t, j.Started)
 			}
@@ -366,11 +371,10 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 			"a working-days job without a Poll")
 		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller}) }, "no Runner")
 		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true}}) }, "Periodic without Do")
-		every := jobs.Interval{Every: time.Minute}
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Runner: jobs.Periodic{Do: noop}}) },
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPtr, Runner: jobs.Periodic{Do: noop}}) },
 			"a pointer satisfies Schedule but is no schedule Periodic runs")
 		require.NotPanics(t, func() {
-			h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
+			h.sched.Register(jobs.Job{Key: schedPtr, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
 		}, "a runner of its own decides itself which schedules it runs")
 	})
 }
@@ -452,7 +456,7 @@ func TestScheduler_ACalendarWithNoNextOccurrenceNeverFiresAndKeepsBeating(t *tes
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: exhausted{}, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error {
+		h.sched.Register(jobs.Job{Key: schedNever, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error {
 			cycles.Add(1)
 			return nil
 		}}})
