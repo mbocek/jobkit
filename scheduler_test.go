@@ -33,7 +33,7 @@ func schedulerDefinitions() []jobs.Definition {
 		{Key: schedRun, Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
 		{Key: schedDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
 		{Key: schedLeader, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.Interval{Every: 20 * time.Second}, MaxSilence: 5 * time.Minute},
-		{Key: schedShift, Kind: jobs.KindPoller, Schedule: jobs.WorkingDays{Hour: 15, Zone: berlinZone}, MaxSilence: 5 * time.Minute},
+		{Key: schedShift, Kind: jobs.KindPoller, Schedule: selfPaced{Hour: 15}, MaxSilence: 5 * time.Minute},
 		{Key: schedZero, Kind: jobs.KindPoller, Schedule: jobs.Interval{}, MaxSilence: 5 * time.Minute},
 		{Key: schedPtr, Kind: jobs.KindPoller, Schedule: &jobs.Interval{Every: time.Minute}, MaxSilence: 5 * time.Minute},
 		{Key: schedNever, Kind: jobs.KindRun, Schedule: exhausted{}, MaxSilence: 26 * time.Hour},

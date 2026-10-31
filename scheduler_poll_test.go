@@ -2,6 +2,7 @@ package jobs_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -15,15 +16,15 @@ import (
 )
 
 const (
-	pollWorkingDays jobs.Key = "poll_working_days"
-	pollPerTenant   jobs.Key = "poll_per_tenant"
-	pollDaily       jobs.Key = "poll_daily"
+	pollShift  jobs.Key = "poll_working_days"
+	pollTenant jobs.Key = "poll_per_tenant"
+	pollDaily  jobs.Key = "poll_daily"
 )
 
 func pollDefinitions() []jobs.Definition {
 	return []jobs.Definition{
-		{Key: pollWorkingDays, Kind: jobs.KindRun, LeaderElected: true, Schedule: jobs.WorkingDays{Hour: 15, Zone: berlinZone}, MaxSilence: 5 * time.Minute},
-		{Key: pollPerTenant, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.PerTenant{}, MaxSilence: 35 * time.Minute},
+		{Key: pollShift, Kind: jobs.KindRun, LeaderElected: true, Schedule: selfPaced{Hour: 15}, MaxSilence: 5 * time.Minute},
+		{Key: pollTenant, Kind: jobs.KindPoller, LeaderElected: true, Schedule: selfPaced{}, MaxSilence: 35 * time.Minute},
 		{Key: pollDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 3, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
 	}
 }
@@ -84,19 +85,19 @@ func (h *pollHarness) registered(t *testing.T, key jobs.Key) jobs.RegisteredJob 
 	return jobs.RegisteredJob{}
 }
 
-func TestScheduler_WorkingDaysJobWithPollRunsEveryPollAndKeepsItsSchedule(t *testing.T) {
+func TestScheduler_SelfPacedJobWithPollRunsEveryPollAndKeepsItsSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: pollWorkingDays, Runner: jobs.Polled{Every: time.Minute, Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobs.Job{Key: pollShift, Runner: jobs.Polled{Every: time.Minute, Do: func(_ context.Context, cycle jobs.Cycle) error {
 			require.True(t, cycle.At.IsZero(), "a polled job has no occurrence")
 			cycles.Add(1)
 			return jobs.ErrNothingDue
 		}}})
 
-		j := h.registered(t, pollWorkingDays)
+		j := h.registered(t, pollShift)
 		require.True(t, j.Started)
-		require.Equal(t, jobs.WorkingDays{Hour: 15, Zone: berlinZone}, j.Definition.Schedule,
+		require.Equal(t, selfPaced{Hour: 15}, j.Definition.Schedule,
 			"the admin still sees the send time, not the poll")
 
 		h.start(t)
@@ -110,24 +111,24 @@ func TestScheduler_WorkingDaysJobWithPollRunsEveryPollAndKeepsItsSchedule(t *tes
 	})
 }
 
-func TestScheduler_PerTenantJobWithPollIsAccepted(t *testing.T) {
+func TestScheduler_SelfPacedPollerIsAccepted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		require.NotPanics(t, func() {
-			h.sched.Register(jobs.Job{Key: pollPerTenant, Runner: jobs.Polled{Every: 5 * time.Second, Do: func(context.Context, jobs.Cycle) error {
+			h.sched.Register(jobs.Job{Key: pollTenant, Runner: jobs.Polled{Every: 5 * time.Second, Do: func(context.Context, jobs.Cycle) error {
 				return nil
 			}}})
 		})
-		require.True(t, h.registered(t, pollPerTenant).Started)
+		require.True(t, h.registered(t, pollTenant).Started)
 	})
 }
 
-func TestScheduler_WorkingDaysAndPerTenantStillNeedAPoll(t *testing.T) {
+func TestScheduler_SelfPacedJobsStillNeedAPoll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		noop := func(context.Context, jobs.Cycle) error { return nil }
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollWorkingDays, Runner: jobs.Periodic{Do: noop}}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollPerTenant, Runner: jobs.Periodic{Do: noop}}) })
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollShift, Runner: jobs.Periodic{Do: noop}}) })
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollTenant, Runner: jobs.Periodic{Do: noop}}) })
 		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollDaily, Runner: jobs.Polled{Every: time.Minute, Do: noop}}) },
 			"a calendar job fires at its occurrence, not on a poll")
 	})
@@ -137,7 +138,7 @@ func TestScheduler_EveryLeadershipTermHasAFirstCycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, termLeaders{terms: 3})
 		var firsts atomic.Int32
-		h.sched.Register(jobs.Job{Key: pollPerTenant, Runner: jobs.Polled{Every: 5 * time.Second, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobs.Job{Key: pollTenant, Runner: jobs.Polled{Every: 5 * time.Second, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) error {
 			if cycle.First {
 				firsts.Add(1)
 			}
@@ -150,3 +151,8 @@ func TestScheduler_EveryLeadershipTermHasAFirstCycle(t *testing.T) {
 			"state a job resets on its first cycle must not survive a lost lease")
 	})
 }
+
+// selfPaced is a schedule of the application's own: the job decides itself when it is due.
+type selfPaced struct{ Hour int }
+
+func (s selfPaced) String() string { return fmt.Sprintf("self-paced at %02d:00", s.Hour) }

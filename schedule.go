@@ -74,13 +74,6 @@ func (d Daily) Edit(in ScheduleChange) (Schedule, error) {
 	return Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
 }
 
-func (w WorkingDays) Edit(in ScheduleChange) (Schedule, error) {
-	if in.Every != 0 || in.Day != 0 || !validClock(in.Hour, in.Minute) {
-		return nil, ErrScheduleInvalid
-	}
-	return WorkingDays{Hour: in.Hour, Minute: in.Minute, Zone: w.Zone}, nil
-}
-
 // Edit takes a day up to the 28th, so the schedule fires in every month.
 func (m Monthly) Edit(in ScheduleChange) (Schedule, error) {
 	if in.Every != 0 || !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {

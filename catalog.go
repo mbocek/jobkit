@@ -15,8 +15,8 @@ const (
 	KindPoller Kind = "poller"
 )
 
-// Schedule is one of Interval, Daily, Monthly, WorkingDays, PerTenant, or a Calendar of another
-// package.
+// Schedule is Interval, a Calendar such as Daily, Monthly or one of another package, or any other
+// type for a job that decides itself what is due and runs as Polled.
 type Schedule interface {
 	String() string
 }
@@ -41,7 +41,7 @@ type Interval struct {
 	Min, Max, Step time.Duration
 }
 
-// Daily, Monthly and WorkingDays read their hour in Zone; a nil Zone is UTC.
+// Daily and Monthly read their hour in Zone; a nil Zone is UTC.
 type Daily struct {
 	Hour, Minute int
 	Zone         *time.Location
@@ -52,14 +52,6 @@ type Monthly struct {
 	Zone              *time.Location
 }
 
-// WorkingDays and PerTenant describe a job that decides itself what is due; it runs as Polled.
-type WorkingDays struct {
-	Hour, Minute int
-	Zone         *time.Location
-}
-
-type PerTenant struct{}
-
 func (i Interval) String() string { return "every " + i.Every.String() }
 
 func (d Daily) String() string {
@@ -69,12 +61,6 @@ func (d Daily) String() string {
 func (m Monthly) String() string {
 	return fmt.Sprintf("monthly on day %d at %02d:%02d %s", m.Day, m.Hour, m.Minute, zoneOrUTC(m.Zone))
 }
-
-func (w WorkingDays) String() string {
-	return fmt.Sprintf("working days at %02d:%02d %s", w.Hour, w.Minute, zoneOrUTC(w.Zone))
-}
-
-func (PerTenant) String() string { return "per tenant" }
 
 func zoneOrUTC(loc *time.Location) *time.Location { return cmp.Or(loc, time.UTC) }
 
