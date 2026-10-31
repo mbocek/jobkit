@@ -387,12 +387,9 @@ func TestHandle_ZeroValueRecordsNothingAndIsNeverPaused(t *testing.T) {
 	var job jobs.Handle
 
 	job.Beat(t.Context(), nil)
-	job.Record(t.Context(), time.Now(), jobs.Outcome{})
 
 	require.False(t, job.Paused())
-	require.Equal(t, time.Minute, job.Every(time.Minute))
-	require.Nil(t, job.Schedule())
-	require.True(t, job.LastRun(t.Context()).IsZero())
+	require.Zero(t, job.Every())
 }
 
 func TestScheduler_StopsWhenTheContextEnds(t *testing.T) {

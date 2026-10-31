@@ -98,7 +98,7 @@ func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
 	for ctx.Err() == nil {
 		job.Beat(ctx, err) // written at most once a minute, at once when err flips
 		if job.Paused() { ... }
-		every := job.Every(time.Second)
+		every := cmp.Or(job.Every(), time.Second) // zero: not on an interval
 		...
 	}
 }
@@ -106,12 +106,9 @@ func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
 scheduler.Register(jobs.Job{Key: "outbox", Runner: outbox})
 ```
 
-`Paused`, `Schedule` and `Every` answer from memory, so they are cheap enough to ask every cycle.
-`Changed` is closed by the next pause or schedule change, so a loop that waits can wait on it too;
-`Periodic` does, and a job waiting for its next run picks a change up at once.
-`Record` writes a cycle the way `Periodic` does and `LastRun` reads the last finished run back, so
-a new kind of runner needs nothing more than the `Handle`. The zero `Handle` records nothing and is
-never paused, which is what a unit test of a runner passes.
+`Paused` and `Every` answer from memory, so they are cheap enough to ask every cycle. The zero
+`Handle` records nothing, is never paused and has no interval, which is what a unit test of a
+runner passes.
 Code outside a job that needs to know whether one is paused asks `scheduler.Paused(key)`.
 
 ## Admin

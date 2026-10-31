@@ -325,17 +325,18 @@ func TestRecorder_WaitForIntervalTakesAShorterOverrideAtOnce(t *testing.T) {
 	})
 }
 
-func TestHandle_ChangedFiresOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing.T) {
+func TestRecorder_ChangesFireOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		h.register(testInterval)
 		changed := make(chan struct{}, 1)
-		h.sched.Register(jobs.Job{Key: testDaily, Runner: jobs.RunnerFunc(func(ctx context.Context, job jobs.Handle) {
+		rec := h.sched.Recorder()
+		h.sched.Register(jobs.Job{Key: testDaily, Runner: jobs.RunnerFunc(func(ctx context.Context, _ jobs.Handle) {
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case <-job.Changed():
+				case <-rec.Changes():
 					changed <- struct{}{}
 				}
 			}

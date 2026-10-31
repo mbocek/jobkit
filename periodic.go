@@ -98,7 +98,7 @@ func waitUntil(ctx context.Context, due time.Time) bool {
 
 func (p Periodic) calendarLoop(ctx context.Context, job Handle, def calendar) {
 	key := job.def.Key
-	lastFired := job.LastRun(ctx)
+	lastFired := job.lastRun(ctx)
 	for {
 		job.Beat(ctx, nil)
 		next := job.rec.calendarFor(key, def).next(time.Now(), lastFired)
@@ -118,6 +118,6 @@ func (p Periodic) calendarLoop(ctx context.Context, job Handle, def calendar) {
 
 func (p Periodic) cycle(ctx context.Context, job Handle, at time.Time) {
 	started := time.Now()
-	out := p.Do(ctx, Cycle{At: at, Schedule: job.Schedule()})
-	job.Record(ctx, started, out)
+	out := p.Do(ctx, Cycle{At: at, Schedule: job.schedule()})
+	job.record(ctx, started, out)
 }

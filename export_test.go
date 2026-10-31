@@ -107,3 +107,7 @@ func (r *Recorder) ScheduleFor(key Key, def Schedule) Schedule {
 func (s *Scheduler) Recorder() *Recorder {
 	return s.rec
 }
+
+func (r *Recorder) Changes() <-chan struct{} {
+	return r.changes()
+}
