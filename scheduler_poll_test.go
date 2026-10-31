@@ -63,8 +63,7 @@ func newPollHarness(t *testing.T, leaders jobs.LeaderProvider) *pollHarness {
 	travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 	h := &pollHarness{store: &recordingStore{}}
 	h.reg = jobs.NewRegistry(pollDefinitions())
-	rec := jobs.NewRecorder(h.store, "test", slog.New(slog.DiscardHandler))
-	h.sched = jobs.NewScheduler(h.reg, rec, leaders, slog.New(slog.DiscardHandler))
+	h.sched = jobs.NewScheduler(h.reg, h.store, leaders, slog.New(slog.DiscardHandler))
 	return h
 }
 

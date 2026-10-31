@@ -11,7 +11,7 @@ import (
 // nothing to do, which is neither a run nor a failure.
 var ErrNothingDue = errors.New("jobs: nothing was due")
 
-// Periodic runs Do on the job's schedule: every interval, or at each Daily or Monthly occurrence.
+// Periodic runs Do on the job's schedule: every interval, or at each occurrence of a Calendar.
 type Periodic struct {
 	Do func(ctx context.Context, cycle Cycle) error
 	// RunAtStart runs an interval job at once in every leadership term instead of a whole interval later.
@@ -45,46 +45,48 @@ func (c Cycle) Count(n int) {
 	}
 }
 
-func (p Periodic) fits(schedule Schedule) error {
+func (p Periodic) ValidateSchedule(schedule Schedule) error {
 	if p.Do == nil {
-		return errors.New("is Periodic without Do")
+		return errors.New("Periodic has no Do")
 	}
 	switch s := schedule.(type) {
 	case Interval:
 		if s.Every <= 0 {
-			return errors.New("has no positive interval")
+			return errors.New("Periodic needs a positive interval")
 		}
-	case calendar:
+	case Calendar:
 		if p.RunAtStart {
-			return errors.New("is a calendar job; RunAtStart is for interval jobs")
+			return errors.New("RunAtStart is for interval jobs, not a calendar")
 		}
 	default:
-		return fmt.Errorf("needs Polled: it decides itself when a %T schedule is due", schedule)
+		return fmt.Errorf("a %T schedule needs Polled: the job decides itself when it is due", schedule)
 	}
 	return nil
 }
 
-func (p Polled) fits(schedule Schedule) error {
+func (p Polled) ValidateSchedule(schedule Schedule) error {
 	if p.Do == nil {
-		return errors.New("is Polled without Do")
+		return errors.New("Polled has no Do")
 	}
 	if p.Every <= 0 {
-		return errors.New("is Polled without a positive Every")
+		return errors.New("Polled needs a positive Every")
 	}
-	if _, ok := schedule.(calendar); ok {
-		return errors.New("is a calendar job; the scheduler fires it at its occurrence, not on a poll")
+	if _, ok := schedule.(Calendar); ok {
+		return errors.New("a calendar job fires at its occurrence, not on a poll")
 	}
 	return nil
 }
+
+func (Polled) FixedSilence() bool { return true }
 
 func (p Periodic) Run(ctx context.Context, job Handle) {
 	c := &cycler{do: p.Do, job: job, first: true}
-	if cal, ok := job.def.Schedule.(calendar); ok {
-		c.calendarLoop(ctx, cal)
+	if _, ok := job.Schedule().(Calendar); ok {
+		c.calendarLoop(ctx)
 		return
 	}
 	c.intervalLoop(ctx, p.RunAtStart, func(since time.Time) bool {
-		return job.rec.waitForInterval(ctx, job.def.Key, intervalOf(job.def.Schedule), since)
+		return waitForInterval(ctx, job, since)
 	})
 }
 
@@ -124,21 +126,24 @@ func (c *cycler) cycleUnlessPaused(ctx context.Context) {
 	c.cycle(ctx, time.Time{})
 }
 
-func (c *cycler) calendarLoop(ctx context.Context, def calendar) {
+// calendarLoop seeds lastFired from the store, so the once-a-day (month) guard survives a restart
+// or a leadership handover.
+func (c *cycler) calendarLoop(ctx context.Context) {
 	job := c.job
-	key := job.def.Key
-	lastFired := job.lastRun(ctx)
+	lastFired, err := job.LastRun(ctx)
+	if err != nil {
+		job.Log().Warn("could not read the job's last run; a time moved later today may run it again", "error", err)
+	}
 	for {
 		job.Beat(ctx, nil)
-		next := job.rec.calendarFor(key, def).next(time.Now(), lastFired)
-		job.log.Info("scheduled next job run", "job", string(key), "next_run_at", next)
-		fired, ok := job.rec.waitForCalendarRun(ctx, key, def, lastFired)
+		job.Log().Info("scheduled next job run", "next_run_at", nextOccurrence(calendarOf(job), time.Now(), lastFired))
+		fired, ok := waitForOccurrence(ctx, job, lastFired)
 		if !ok {
 			return
 		}
 		lastFired = fired
 		if job.Paused() {
-			job.log.Warn("job run skipped: the job is paused", "job", string(key), "occurrence", fired)
+			job.Log().Warn("job run skipped: the job is paused", "occurrence", fired)
 			continue
 		}
 		c.cycle(ctx, fired)
@@ -148,7 +153,65 @@ func (c *cycler) calendarLoop(ctx context.Context, def calendar) {
 func (c *cycler) cycle(ctx context.Context, at time.Time) {
 	started := time.Now()
 	var count cycleCount
-	err := c.do(ctx, Cycle{At: at, Schedule: c.job.schedule(), First: c.first, count: &count})
+	err := c.do(ctx, Cycle{At: at, Schedule: c.job.Schedule(), First: c.first, count: &count})
 	c.first = false
-	c.job.record(ctx, started, count.items, err)
+	c.job.Record(ctx, started, count.items, err)
+}
+
+func calendarOf(job Handle) Calendar {
+	return job.Schedule().(Calendar) //nolint:forcetypeassert // an override keeps the type ValidateSchedule accepted
+}
+
+// waitForInterval returns once the interval in force since `since` has passed, false when ctx
+// ends. An interval an admin changes meanwhile counts from since too.
+func waitForInterval(ctx context.Context, job Handle, since time.Time) bool {
+	for {
+		changed := job.Changed()
+		wait := time.Until(since.Add(intervalOf(job.Schedule())))
+		if wait <= 0 {
+			return true
+		}
+		if !sleepUnlessChanged(ctx, wait, changed) {
+			return false
+		}
+	}
+}
+
+// waitForOccurrence returns the occurrence it woke for, not the wake time: a wake delayed past
+// midnight still belongs to the day before. Only an occurrence that falls while it waits fires; an
+// earlier time set mid-wait is not caught up.
+func waitForOccurrence(ctx context.Context, job Handle, lastFired time.Time) (time.Time, bool) {
+	anchor := time.Now()
+	for {
+		changed := job.Changed()
+		next := nextOccurrence(calendarOf(job), anchor, lastFired)
+		now := time.Now()
+		if !next.IsZero() && !next.After(now) {
+			return next, true
+		}
+		anchor = now
+		// A job weeks from its next run beats meanwhile, or it would read as stale.
+		wait := beatWriteEvery
+		if !next.IsZero() {
+			wait = min(next.Sub(now), beatWriteEvery)
+		}
+		if !sleepUnlessChanged(ctx, wait, changed) {
+			return time.Time{}, false
+		}
+		job.Beat(ctx, nil)
+	}
+}
+
+// sleepUnlessChanged returns early, and true, when changed fires; false when ctx ends.
+func sleepUnlessChanged(ctx context.Context, d time.Duration, changed <-chan struct{}) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	case <-changed:
+		return true
+	}
 }

@@ -9,9 +9,10 @@ test an implementation runs against; the Postgres implementations beside it pass
 
 | Package | What it is |
 |---------|------------|
-| `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, `LoopJob` for jobs with their own loop, the `Store` and `LeaderProvider` interfaces |
+| `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, the `Runner`s `Periodic` and `Polled`, the `Handle` a runner of its own gets, the `Store`, `LeaderProvider` and `Calendar` interfaces |
 | `jobs/pgstore` | `Store` on Postgres (`job_*` tables in a schema of your choice) and `EnsureSchema` |
 | `jobs/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
+| `jobs/cron` | `cron.Schedule`, a `Calendar` from a five-field cron expression |
 | `jobs/memstore` | `Store` in memory, for tests and a single process |
 | `jobs/storetest` | The contract every `Store` must pass: `storetest.Run(t, newStore)` |
 | `jobs/leadertest` | The contract every `LeaderProvider` for a fleet must pass: `leadertest.Run(t, newProvider)` |
@@ -41,7 +42,8 @@ restart gets no cycle in after it, and keeps them refreshed every 30 s. It retur
 ended and every job has stopped, so the caller waits for it on shutdown.
 
 `Register` panics on a key the catalog does not know, on fields that contradict the schedule and
-after `Run` has started: that is a wiring bug, caught at startup.
+after `Run` has started, and `New` on a catalog entry `Editable` on a schedule an admin cannot
+change: that is a wiring bug, caught at startup.
 
 ## The catalog
 
@@ -50,13 +52,15 @@ A `Definition` is the job as the application knows it, whether or not this proce
 - `Kind` decides what a cycle leaves behind. A `KindPoller` job records a heartbeat, a `KindRun` job
   a run (with `Items` when it counts something), and a cycle that returned `ErrNothingDue` a
   heartbeat either way.
-- `Schedule` is the default, one of the schedule values: `Interval{Every}`, `Daily{Hour, Minute,
-  Zone}` or `Monthly{Day, Hour, Minute, Zone}`; a nil `Zone` is UTC. `WorkingDays{Hour, Minute,
-  Zone}` and `PerTenant{}` describe a job that decides for itself what is due; it runs as `Polled`.
+- `Schedule` is the default: `Interval{Every}`, `Daily{Hour, Minute, Zone}`, `Monthly{Day, Hour,
+  Minute, Zone}` or any other `Calendar`, such as `cron.MustParse("30 4 * * 1-5", zone)`; a nil
+  `Zone` is UTC. `WorkingDays{Hour, Minute, Zone}` and `PerTenant{}` describe a job that decides
+  for itself what is due; it runs as `Polled`.
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
 - `Editable` lets an admin override the schedule. `MinEvery`, `MaxEvery` and `EveryStep` bound an
-  interval override; a calendar override keeps the zone of the default.
+  interval override; a calendar override keeps the zone of the default. Only `Interval`, `Daily`,
+  `Monthly` and `WorkingDays` are editable; a cron schedule is not.
 
 When an admin lengthens the interval of a `Periodic` job, its budget grows in proportion: a job set
 to beat ten times less often may also stay silent ten times longer. A `Polled` job keeps its budget,
@@ -68,7 +72,8 @@ because it beats on every poll whatever the interval.
 jobs.Job{
 	Key:        "report_send",
 	Runner:     jobs.Periodic{...}, // or the job's own loop, see below
-	Schedule:   nil,                // replaces the catalog's default, e.g. an interval from config
+	Schedule:   nil,                // replaces the catalog's default, e.g. an interval from config;
+	                                // of the same type when the job is Editable
 	MaxSilence: 0,                  // replaces the catalog's budget, with Schedule
 }
 
@@ -85,7 +90,7 @@ jobs.Polled{
 ```
 
 A `Runner` is anything with `Run(ctx, jobs.Handle)`. The scheduler cycles two of them: `Periodic`
-runs `Do` on the schedule (an interval, or each daily or monthly occurrence), `Polled` runs it every
+runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Polled` runs it every
 `Every` and leaves to `Do` what is due. In both:
 
 - `cycle.At` is the calendar occurrence a daily or monthly run is for, zero otherwise. Derive the
@@ -98,8 +103,9 @@ runs `Do` on the schedule (an interval, or each daily or monthly occurrence), `P
 - `cycle.Count(n)` records how many items the run handled.
 - `Do` returns the cycle's error. `jobs.ErrNothingDue`, wrapped or not, records a heartbeat instead
   of a run. A run that ends because `ctx` ended is recorded as interrupted, not failed.
-- A calendar job runs at most once per day (month), across restarts and leadership handovers too:
-  the last run is read back from the store.
+- A `Daily` or `Monthly` job runs at most once per day (month), across restarts and leadership
+  handovers too: the last run is read back from the store. That guard exists because an admin can
+  move the time after today's run; any other calendar fires at each occurrence.
 
 A job that keeps its own loop (its own back-off, several workers per replica) is its own `Runner`,
 or a `jobs.RunnerFunc`. It gets a `Handle` bound to its key:
@@ -109,7 +115,7 @@ func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
 	for ctx.Err() == nil {
 		job.Beat(ctx, err) // written at most once a minute, at once when err flips
 		if job.Paused() { ... }
-		every := cmp.Or(job.Every(), time.Second) // zero: not on an interval
+		every, _ := job.Schedule().(jobs.Interval) // the admin's override included
 		...
 	}
 }
@@ -117,9 +123,23 @@ func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
 scheduler.Register(jobs.Job{Key: "outbox", Runner: outbox})
 ```
 
-`Paused` and `Every` answer from memory, so they are cheap enough to ask every cycle. The zero
-`Handle` records nothing, is never paused and has no interval, which is what a unit test of a
-runner passes.
+The `Handle` is everything a runner gets from the scheduler, and `Periodic` and `Polled` use
+nothing else, so a runner of another package can do whatever they do:
+
+| Method | What it is |
+|--------|------------|
+| `Key()` | the job's key |
+| `Schedule()` | the schedule in force, the admin's override included |
+| `Paused()` | whether an admin paused the job |
+| `Changed()` | a channel closed by the next pause, resume or schedule change; ask again after it fires |
+| `Beat(ctx, err)` | a heartbeat |
+| `Record(ctx, started, items, err)` | what one cycle left behind, by the job's `Kind` and `ErrNothingDue` |
+| `LastRun(ctx)` | the last finished run, on any replica |
+| `Log()` | a logger carrying the job's key |
+
+`Schedule`, `Paused` and `Changed` answer from memory, so they are cheap enough to ask every cycle.
+The zero `Handle` records nothing, is never paused and has no schedule, which is what a unit test
+of a runner passes.
 Code outside a job that needs to know whether one is paused asks `scheduler.Paused(key)`.
 
 ## Admin
@@ -151,6 +171,15 @@ UUID column and refuses any other value.
 | `ok` | Anything else |
 
 ## Extending
+
+**A runner.** Implement `jobs.Runner` on top of the `Handle`. Two optional interfaces let it speak
+at `Register`: `ScheduleValidator` refuses a schedule it cannot run (`Register` panics with the
+error), and `FixedSilence` keeps the job's `MaxSilence` when an admin lengthens its interval,
+for a runner that beats on its own clock, as `Polled` does.
+
+**A calendar.** Implement `jobs.Calendar`: `String()` and `Next(t)`, the first occurrence strictly
+after `t`, zero when there is none. `Periodic` fires it at each occurrence. Keep it comparable
+(no slices or maps inside), since schedules are compared with `==`. `jobs/cron` is one.
 
 **A store.** Implement `jobs.Store` and run the contract against it:
 
@@ -185,6 +214,19 @@ application pool cannot cost a replica its leaderships.
 `Config.Hooks` reports each job's leadership changes and the reason whenever a leader gives up
 (`SurrenderRenewalFailed`, `SurrenderTakenOver`, `SurrenderPointMissed`), which is what a "no
 leader" alert and a surrender counter hang on.
+
+## Cron
+
+`cron.Parse(expr, zone)` reads the standard five fields: minute, hour, day of month, month, day of
+week. A field is `*`, a number, a range `a-b`, a list of those, and any of them stepped with `/n`;
+`a/n` runs from `a` to the field's maximum. Day of week is 0-7, both 0 and 7 Sunday. Names (`MON`,
+`JAN`) and the `@daily` shorthands are not accepted. When both day fields are restricted, a day
+matching either one fires, as in Vixie cron; when one of them starts with `*`, both must match.
+`Parse` refuses an expression that can never fire, such as `0 0 30 2 *`.
+
+The fields are read on the wall clock of the zone. A time the clock skips when DST starts fires
+once the clock has jumped, shifted by the gap (02:30 in Prague on the last Sunday of March fires at
+03:30); a time the clock passes twice when DST ends fires once.
 
 ## Schema
 

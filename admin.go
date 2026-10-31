@@ -33,7 +33,7 @@ func (s *Scheduler) Pause(ctx context.Context, key Key, reason, by string) (stri
 	if err := s.store.Pause(ctx, key, reason, by); err != nil {
 		return "", err
 	}
-	s.rec.setPaused(key, true)
+	s.settings.setPaused(key, true)
 	return reason, nil
 }
 
@@ -46,7 +46,7 @@ func (s *Scheduler) Resume(ctx context.Context, key Key) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	s.rec.setPaused(key, false)
+	s.settings.setPaused(key, false)
 	return wasPaused, nil
 }
 
@@ -65,7 +65,7 @@ func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in ScheduleChange,
 	if err := s.store.SetSchedule(ctx, key, stored, by); err != nil {
 		return nil, err
 	}
-	s.rec.setSchedule(key, stored)
+	s.settings.setSchedule(key, stored)
 	return sched, nil
 }
 
@@ -78,7 +78,7 @@ func (s *Scheduler) ResetSchedule(ctx context.Context, key Key) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	s.rec.setSchedule(key, nil)
+	s.settings.setSchedule(key, nil)
 	return removed, nil
 }
 

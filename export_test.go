@@ -10,42 +10,17 @@ import (
 
 type (
 	Recorder      = recorder
+	SettingsCache = settingsCache
 	Registry      = registry
 	RegisteredJob = registeredJob
 	SingleLeader  = singleLeader
 )
 
-func NextCalendarRun(s Schedule, anchor, lastFired time.Time) time.Time {
-	return s.(calendar).next(anchor, lastFired)
-}
-
-func (r *Recorder) WaitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
-	return r.waitForInterval(ctx, key, def, since)
-}
-
-func (r *Recorder) WaitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
-	return r.waitForCalendarRun(ctx, key, def.(calendar), lastFired)
-}
-
-func (r *Recorder) LastRunAt(ctx context.Context, key Key) time.Time {
-	return r.lastRunAt(ctx, key)
-}
-
-func (r *Recorder) RefreshSettings(ctx context.Context) error {
-	return r.refreshSettings(ctx)
-}
-
-func (r *Recorder) RecordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
-	r.recordRun(ctx, key, startedAt, err)
-}
-
-func (r *Recorder) RecordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
-	r.recordRunItems(ctx, key, startedAt, items, err)
-}
-
-var HealthOf = healthOf
-
 var (
+	NextOccurrence       = nextOccurrence
+	WaitForInterval      = waitForInterval
+	WaitForOccurrence    = waitForOccurrence
+	HealthOf             = healthOf
 	ValidateSchedule     = validateSchedule
 	NormalizePauseReason = normalizePauseReason
 	MaxPauseReasonLen    = maxPauseReasonLen
@@ -55,18 +30,52 @@ func NewRecorder(store Store, host string, log *slog.Logger) *Recorder {
 	return newRecorder(store, host, log)
 }
 
+func (r *Recorder) Beat(ctx context.Context, key Key, err error) {
+	r.beat(ctx, key, err)
+}
+
+func (r *Recorder) RecordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
+	r.run(ctx, key, startedAt, nil, err)
+}
+
+func (r *Recorder) RecordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
+	r.run(ctx, key, startedAt, &items, err)
+}
+
+func NewSettingsCache(store Store, log *slog.Logger) *SettingsCache {
+	return newSettingsCache(store, log)
+}
+
+func (c *SettingsCache) Paused(key Key) bool                        { return c.paused(key) }
+func (c *SettingsCache) SetPaused(key Key, paused bool)             { c.setPaused(key, paused) }
+func (c *SettingsCache) SetSchedule(key Key, s Schedule)            { c.setSchedule(key, s) }
+func (c *SettingsCache) ScheduleFor(key Key, def Schedule) Schedule { return c.scheduleFor(key, def) }
+func (c *SettingsCache) Refresh(ctx context.Context) error          { return c.refresh(ctx) }
+func (c *SettingsCache) LoadAtStartup(ctx context.Context)          { c.loadAtStartup(ctx) }
+
+// NewHandle binds def to parts a test keeps its hands on; a nil part behaves as in the zero Handle.
+func NewHandle(def Definition, rec *Recorder, settings *SettingsCache) Handle {
+	return Handle{def: def, rec: rec, settings: settings, log: slog.New(slog.DiscardHandler)}
+}
+
 func NewRegistry(defs []Definition) *Registry {
 	return newRegistry(defs)
 }
 
-// NewScheduler assembles a scheduler around parts a test keeps its hands on.
-func NewScheduler(reg *Registry, rec *Recorder, leaders LeaderProvider, log *slog.Logger) *Scheduler {
-	var store Store
-	if rec != nil {
-		store = rec.store
+// NewScheduler assembles a scheduler around a registry a test keeps its hands on.
+func NewScheduler(reg *Registry, store Store, leaders LeaderProvider, log *slog.Logger) *Scheduler {
+	return &Scheduler{
+		reg:      reg,
+		store:    store,
+		rec:      newRecorder(store, "test", log),
+		settings: newSettingsCache(store, log),
+		leaders:  leaders,
+		log:      log.With("component", "job_scheduler"),
 	}
-	return &Scheduler{reg: reg, store: store, rec: rec, leaders: leaders, log: log.With("component", "job_scheduler")}
 }
+
+func (s *Scheduler) Recorder() *Recorder      { return s.rec }
+func (s *Scheduler) Settings() *SettingsCache { return s.settings }
 
 func (r *Registry) MarkStarted(key Key) {
 	def, _ := r.definitionOf(key)
@@ -80,34 +89,10 @@ func (r *Registry) MarkStartedWith(key Key, s Schedule, maxSilence time.Duration
 	r.markStarted(def)
 }
 
-func (r *Recorder) LoadSettingsAtStartup(ctx context.Context) {
-	r.loadSettingsAtStartup(ctx)
-}
-
 func (r *Registry) Jobs() []RegisteredJob {
 	return r.jobs()
 }
 
 func (r *Registry) DefinitionOf(key Key) (Definition, bool) {
 	return r.definitionOf(key)
-}
-
-func (r *Recorder) SetPaused(key Key, paused bool) {
-	r.setPaused(key, paused)
-}
-
-func (r *Recorder) SetSchedule(key Key, s Schedule) {
-	r.setSchedule(key, s)
-}
-
-func (r *Recorder) ScheduleFor(key Key, def Schedule) Schedule {
-	return r.scheduleFor(key, def)
-}
-
-func (s *Scheduler) Recorder() *Recorder {
-	return s.rec
-}
-
-func (r *Recorder) Changes() <-chan struct{} {
-	return r.changes()
 }

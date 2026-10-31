@@ -1,6 +1,10 @@
 package jobs
 
-import "time"
+import (
+	"cmp"
+	"fmt"
+	"time"
+)
 
 type Key string
 
@@ -11,9 +15,17 @@ const (
 	KindPoller Kind = "poller"
 )
 
-// Schedule is one of Interval, Daily, Monthly, WorkingDays or PerTenant.
+// Schedule is one of Interval, Daily, Monthly, WorkingDays, PerTenant, or a Calendar of another
+// package.
 type Schedule interface {
-	sameKind(Schedule) bool
+	String() string
+}
+
+// Calendar is a schedule the scheduler fires itself, at each occurrence Next returns.
+type Calendar interface {
+	Schedule
+	// Next is the first occurrence strictly after t; zero when there is none.
+	Next(t time.Time) time.Time
 }
 
 type Interval struct {
@@ -31,7 +43,7 @@ type Monthly struct {
 	Zone              *time.Location
 }
 
-// WorkingDays and PerTenant describe a job that decides itself what is due; it runs on a fixed Job.Poll.
+// WorkingDays and PerTenant describe a job that decides itself what is due; it runs as Polled.
 type WorkingDays struct {
 	Hour, Minute int
 	Zone         *time.Location
@@ -39,11 +51,23 @@ type WorkingDays struct {
 
 type PerTenant struct{}
 
-func (Interval) sameKind(s Schedule) bool    { _, ok := s.(Interval); return ok }
-func (Daily) sameKind(s Schedule) bool       { _, ok := s.(Daily); return ok }
-func (Monthly) sameKind(s Schedule) bool     { _, ok := s.(Monthly); return ok }
-func (WorkingDays) sameKind(s Schedule) bool { _, ok := s.(WorkingDays); return ok }
-func (PerTenant) sameKind(s Schedule) bool   { _, ok := s.(PerTenant); return ok }
+func (i Interval) String() string { return "every " + i.Every.String() }
+
+func (d Daily) String() string {
+	return fmt.Sprintf("daily at %02d:%02d %s", d.Hour, d.Minute, zoneOrUTC(d.Zone))
+}
+
+func (m Monthly) String() string {
+	return fmt.Sprintf("monthly on day %d at %02d:%02d %s", m.Day, m.Hour, m.Minute, zoneOrUTC(m.Zone))
+}
+
+func (w WorkingDays) String() string {
+	return fmt.Sprintf("working days at %02d:%02d %s", w.Hour, w.Minute, zoneOrUTC(w.Zone))
+}
+
+func (PerTenant) String() string { return "per tenant" }
+
+func zoneOrUTC(loc *time.Location) *time.Location { return cmp.Or(loc, time.UTC) }
 
 type Definition struct {
 	Key           Key
@@ -58,6 +82,6 @@ type Definition struct {
 	MaxEvery  time.Duration
 	EveryStep time.Duration
 
-	// fixedSilence keeps MaxSilence when the interval grows: a Polled job beats on its own clock.
+	// fixedSilence keeps MaxSilence when the interval grows: the runner beats on its own clock.
 	fixedSilence bool
 }

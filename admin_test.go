@@ -17,8 +17,9 @@ import (
 )
 
 type adminHarness struct {
-	sched *jobs.Scheduler
-	rec   *jobs.Recorder
+	sched    *jobs.Scheduler
+	rec      *jobs.Recorder
+	settings *jobs.SettingsCache
 }
 
 func newAdminHarness(t *testing.T) *adminHarness {
@@ -30,7 +31,7 @@ func newAdminHarness(t *testing.T) *adminHarness {
 		Host:    "test",
 		Log:     slog.New(slog.DiscardHandler),
 	})
-	return &adminHarness{sched: sched, rec: sched.Recorder()}
+	return &adminHarness{sched: sched, rec: sched.Recorder(), settings: sched.Settings()}
 }
 
 func (h *adminHarness) register(key jobs.Key) {
@@ -76,7 +77,7 @@ func TestScheduler_PauseTakesEffectOnThisReplicaAtOnce(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, "bank outage", reason, "the reason comes back as it was stored")
-		require.True(t, h.rec.Paused(testInterval), "without waiting for the settings refresh")
+		require.True(t, h.settings.Paused(testInterval), "without waiting for the settings refresh")
 		pause := h.view(t, testInterval).Pause
 		require.NotNil(t, pause)
 		require.Equal(t, by, pause.PausedBy)
@@ -100,7 +101,7 @@ func TestScheduler_PauseRefusesAnUnusableReasonAndChangesNothing(t *testing.T) {
 				_, err := h.sched.Pause(t.Context(), testInterval, tc.reason, "")
 
 				require.ErrorIs(t, err, tc.want)
-				require.False(t, h.rec.Paused(testInterval))
+				require.False(t, h.settings.Paused(testInterval))
 				require.Nil(t, h.view(t, testInterval).Pause)
 			})
 		})
@@ -117,7 +118,7 @@ func TestScheduler_ResumeReportsWhetherTheJobWasPaused(t *testing.T) {
 		wasPaused, err := h.sched.Resume(ctx, testInterval)
 		require.NoError(t, err)
 		require.True(t, wasPaused)
-		require.False(t, h.rec.Paused(testInterval))
+		require.False(t, h.settings.Paused(testInterval))
 
 		wasPaused, err = h.sched.Resume(ctx, testInterval)
 		require.NoError(t, err)
@@ -133,7 +134,7 @@ func TestScheduler_SetScheduleStoresTheValidatedOverrideAndAppliesIt(t *testing.
 
 		require.NoError(t, err)
 		require.Equal(t, jobs.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, stored, "the zone stays the job's own")
-		require.Equal(t, stored, h.rec.ScheduleFor(testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}))
+		require.Equal(t, stored, h.settings.ScheduleFor(testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}))
 		view := h.view(t, testDaily)
 		require.True(t, view.ScheduleOverridden)
 		require.Equal(t, stored, view.Schedule)
@@ -163,7 +164,7 @@ func TestScheduler_ResetScheduleReturnsTheJobToItsDefault(t *testing.T) {
 
 		require.NoError(t, err)
 		require.True(t, removed)
-		require.Equal(t, time.Minute, h.rec.EveryFor(testInterval, time.Minute))
+		require.Equal(t, jobs.Interval{Every: time.Minute}, h.settings.ScheduleFor(testInterval, jobs.Interval{Every: time.Minute}))
 		require.False(t, h.view(t, testInterval).ScheduleOverridden)
 	})
 }

@@ -1,0 +1,167 @@
+package jobs
+
+import (
+	"context"
+	"log/slog"
+	"maps"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	// settingsRefreshEvery is how long a pause or schedule set on the other replica takes to
+	// reach the jobs here.
+	settingsRefreshEvery = 30 * time.Second
+	startupRefreshTries  = 5
+	startupRefreshPause  = time.Second
+)
+
+// settings is one snapshot of the pauses and schedule overrides; it is replaced, never edited, so a
+// reader holding it needs no lock.
+type settings struct {
+	paused    map[Key]bool
+	schedules map[Key]Schedule
+	replaced  chan struct{} // closed when a newer snapshot takes this one's place
+}
+
+func newSettings(paused map[Key]bool, schedules map[Key]Schedule) *settings {
+	return &settings{paused: paused, schedules: schedules, replaced: make(chan struct{})}
+}
+
+// settingsCache holds the admin's pauses and schedule overrides in memory, so every job cycle can
+// read them without asking the store.
+type settingsCache struct {
+	store Store
+	log   *slog.Logger
+
+	mu      sync.Mutex // serializes replacing the snapshot; readers only Load it
+	current atomic.Pointer[settings]
+}
+
+func newSettingsCache(store Store, log *slog.Logger) *settingsCache {
+	c := &settingsCache{store: store, log: log.With("component", "job_settings")}
+	c.current.Store(newSettings(nil, nil))
+	return c
+}
+
+func (c *settingsCache) paused(key Key) bool {
+	return c.current.Load().paused[key]
+}
+
+// scheduleFor is the admin's override for key, or def when there is none.
+func (c *settingsCache) scheduleFor(key Key, def Schedule) Schedule {
+	if s, ok := overrideOf(def, c.current.Load().schedules[key]); ok {
+		return s
+	}
+	return def
+}
+
+// changes is closed by the next change of a pause or a schedule.
+func (c *settingsCache) changes() <-chan struct{} {
+	return c.current.Load().replaced
+}
+
+// setPaused applies a pause on this replica at once, without waiting for the next refresh.
+func (c *settingsCache) setPaused(key Key, paused bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current := c.current.Load()
+	next := make(map[Key]bool, len(current.paused)+1)
+	maps.Copy(next, current.paused)
+	if paused {
+		next[key] = true
+	} else {
+		delete(next, key)
+	}
+	c.replaceLocked(newSettings(next, current.schedules))
+}
+
+// setSchedule applies a schedule override on this replica at once; nil returns the job to its
+// default.
+func (c *settingsCache) setSchedule(key Key, s Schedule) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current := c.current.Load()
+	next := make(map[Key]Schedule, len(current.schedules)+1)
+	maps.Copy(next, current.schedules)
+	if s != nil {
+		next[key] = s
+	} else {
+		delete(next, key)
+	}
+	c.replaceLocked(newSettings(current.paused, next))
+}
+
+func (c *settingsCache) replaceLocked(next *settings) {
+	close(c.current.Swap(next).replaced)
+}
+
+// refresh keeps the last known pauses and schedules when the read fails: an unreachable database
+// must not resume every paused job.
+func (c *settingsCache) refresh(ctx context.Context) error {
+	seen := c.current.Load()
+	stored, err := c.store.Settings(ctx)
+	if err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	current := c.current.Load()
+	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next
+	// refresh picks the whole set up again.
+	unchanged := maps.Equal(current.paused, stored.Paused) && maps.Equal(current.schedules, stored.Schedules)
+	if current != seen || unchanged {
+		c.mu.Unlock()
+		return nil
+	}
+	c.replaceLocked(newSettings(stored.Paused, stored.Schedules))
+	c.mu.Unlock()
+	c.logPauseChanges(current.paused, stored.Paused)
+	return nil
+}
+
+// loadAtStartup retries because what it loads is what every job reads before its first cycle, and
+// an empty set would let a paused job run until the next refresh.
+func (c *settingsCache) loadAtStartup(ctx context.Context) {
+	var err error
+	for range startupRefreshTries {
+		if err = c.refresh(ctx); err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(startupRefreshPause):
+		}
+	}
+	c.log.Error("could not load job pauses and schedules at startup; defaults apply until the next refresh", "error", err)
+}
+
+func (c *settingsCache) runRefresh(ctx context.Context) {
+	ticker := time.NewTicker(settingsRefreshEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := c.refresh(ctx); err != nil && ctx.Err() == nil {
+				c.log.Warn("failed to refresh job pauses and schedules", "error", err)
+			}
+		}
+	}
+}
+
+func (c *settingsCache) logPauseChanges(previous, current map[Key]bool) {
+	for key := range current {
+		if !previous[key] {
+			c.log.Info("background job paused", "job", string(key))
+		}
+	}
+	for key := range previous {
+		if !current[key] {
+			c.log.Info("background job resumed", "job", string(key))
+		}
+	}
+}

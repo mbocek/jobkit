@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -29,7 +28,7 @@ type beatMark struct {
 	failed bool
 }
 
-// A nil recorder records nothing and is never paused.
+// recorder writes every job's heartbeats and runs to the store.
 type recorder struct {
 	store Store
 	host  string
@@ -37,26 +36,18 @@ type recorder struct {
 
 	mu    sync.Mutex
 	marks map[Key]beatMark
-
-	settingsMu sync.Mutex // serializes replacing the snapshot; readers only Load it
-	settings   atomic.Pointer[settings]
 }
 
 func newRecorder(store Store, host string, log *slog.Logger) *recorder {
-	r := &recorder{
+	return &recorder{
 		store: store,
 		host:  host,
 		log:   log.With("component", "job_recorder"),
 		marks: map[Key]beatMark{},
 	}
-	r.settings.Store(newSettings(nil, nil))
-	return r
 }
 
-func (r *recorder) Beat(ctx context.Context, key Key, err error) {
-	if r == nil {
-		return
-	}
+func (r *recorder) beat(ctx context.Context, key Key, err error) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -73,18 +64,8 @@ func (r *recorder) Beat(ctx context.Context, key Key, err error) {
 	r.rememberBeat(key, now, failed)
 }
 
-func (r *recorder) recordRun(ctx context.Context, key Key, startedAt time.Time, err error) {
-	r.writeRun(ctx, key, startedAt, nil, err)
-}
-
-func (r *recorder) recordRunItems(ctx context.Context, key Key, startedAt time.Time, items int, err error) {
-	r.writeRun(ctx, key, startedAt, &items, err)
-}
-
-func (r *recorder) writeRun(ctx context.Context, key Key, startedAt time.Time, items *int, err error) {
-	if r == nil {
-		return
-	}
+// run is written even after ctx ended: the work it records already happened.
+func (r *recorder) run(ctx context.Context, key Key, startedAt time.Time, items *int, err error) {
 	status := runStatusOf(ctx, err)
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runWriteTimeout)
 	defer cancel()

@@ -113,7 +113,6 @@ type harness struct {
 	store   *recordingStore
 	leaders *recordingLeaders
 	reg     *jobs.Registry
-	rec     *jobs.Recorder
 	sched   *jobs.Scheduler
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -124,8 +123,7 @@ func newHarness(t *testing.T, start time.Time) *harness {
 	travelTo(start)
 	h := &harness{store: &recordingStore{}, leaders: &recordingLeaders{}}
 	h.reg = jobs.NewRegistry(schedulerDefinitions())
-	h.rec = jobs.NewRecorder(h.store, "test", slog.New(slog.DiscardHandler))
-	h.sched = jobs.NewScheduler(h.reg, h.rec, h.leaders, slog.New(slog.DiscardHandler))
+	h.sched = jobs.NewScheduler(h.reg, h.store, h.leaders, slog.New(slog.DiscardHandler))
 	return h
 }
 
@@ -369,9 +367,11 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller}) }, "no Runner")
 		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true}}) }, "Periodic without Do")
 		every := jobs.Interval{Every: time.Minute}
-		require.Panics(t, func() {
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Runner: jobs.Periodic{Do: noop}}) },
+			"a pointer satisfies Schedule but is no schedule Periodic runs")
+		require.NotPanics(t, func() {
 			h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
-		}, "a pointer satisfies Schedule but is no schedule the scheduler knows")
+		}, "a runner of its own decides itself which schedules it runs")
 	})
 }
 
@@ -419,9 +419,15 @@ func TestHandle_ZeroValueRecordsNothingAndIsNeverPaused(t *testing.T) {
 	var job jobs.Handle
 
 	job.Beat(t.Context(), nil)
+	job.Record(t.Context(), time.Now(), nil, errors.New("recorded nowhere"))
+	last, err := job.LastRun(t.Context())
 
+	require.NoError(t, err)
+	require.True(t, last.IsZero())
 	require.False(t, job.Paused())
-	require.Zero(t, job.Every())
+	require.Nil(t, job.Schedule())
+	require.Nil(t, job.Changed())
+	job.Log().Info("discarded")
 }
 
 func TestScheduler_StopsWhenTheContextEnds(t *testing.T) {
@@ -433,5 +439,51 @@ func TestScheduler_StopsWhenTheContextEnds(t *testing.T) {
 		synctest.Wait()
 
 		h.stop() // a job that ignored the context would leave the bubble deadlocked here
+	})
+}
+
+// exhausted is a Calendar of another package whose occurrences have all passed.
+type exhausted struct{}
+
+func (exhausted) String() string           { return "exhausted" }
+func (exhausted) Next(time.Time) time.Time { return time.Time{} }
+
+func TestScheduler_ACalendarWithNoNextOccurrenceNeverFiresAndKeepsBeating(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		var cycles atomic.Int32
+		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: exhausted{}, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error {
+			cycles.Add(1)
+			return nil
+		}}})
+		h.start(t)
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+
+		require.Zero(t, cycles.Load())
+		beats, _ := h.store.snapshot()
+		require.Greater(t, len(beats), 1, "a job with nothing ahead of it is idle, not stale")
+	})
+}
+
+// strictRunner is a runner of another package that runs only on an hourly interval.
+type strictRunner struct{}
+
+func (strictRunner) Run(context.Context, jobs.Handle) {}
+
+func (strictRunner) ValidateSchedule(s jobs.Schedule) error {
+	if s != (jobs.Interval{Every: time.Hour}) {
+		return errors.New("strictRunner runs hourly only")
+	}
+	return nil
+}
+
+func TestScheduler_RegisterAsksARunnerOfAnotherPackageAboutItsSchedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Runner: strictRunner{}}) })
+		require.NotPanics(t, func() { h.sched.Register(jobs.Job{Key: schedRun, Runner: strictRunner{}}) })
 	})
 }

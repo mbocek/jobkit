@@ -63,15 +63,19 @@ func mustLoadLocation(name string) *time.Location {
 
 func berlin(*testing.T) *time.Location { return berlinZone }
 
-func TestWaitForCalendarRun_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
+func dailyHandle(settings *jobs.SettingsCache) jobs.Handle {
+	return jobs.NewHandle(jobs.Definition{Key: testDaily, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}}, nil, settings)
+}
+
+func TestWaitForOccurrence_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		loc := berlin(t)
 		travelTo(time.Date(2026, 10, 29, 3, 59, 50, 0, loc))
-		rec := jobs.NewRecorder(nopStore{}, "test", slog.New(slog.DiscardHandler))
+		job := dailyHandle(nil)
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := rec.WaitForCalendarRun(t.Context(), testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}, time.Time{})
+			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{})
 			fired <- at
 		}()
 		synctest.Wait()
@@ -81,20 +85,21 @@ func TestWaitForCalendarRun_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
 	})
 }
 
-func TestWaitForCalendarRun_PicksUpAnOverrideWhileWaiting(t *testing.T) {
+func TestWaitForOccurrence_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		loc := berlin(t)
 		travelTo(time.Date(2026, 10, 29, 1, 0, 0, 0, loc))
-		rec := jobs.NewRecorder(nopStore{}, "test", slog.New(slog.DiscardHandler))
+		settings := jobs.NewSettingsCache(nopStore{}, slog.New(slog.DiscardHandler))
+		job := dailyHandle(settings)
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := rec.WaitForCalendarRun(t.Context(), testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}, time.Time{})
+			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{})
 			fired <- at
 		}()
 		synctest.Wait()
 		earlier := jobs.Daily{Hour: 1, Minute: 1, Zone: berlinZone}
-		rec.SetSchedule(testDaily, earlier)
+		settings.SetSchedule(testDaily, earlier)
 		time.Sleep(time.Minute)
 
 		require.WithinDuration(t, time.Date(2026, 10, 29, 1, 1, 0, 0, loc), received(t, fired), 0)
@@ -103,11 +108,11 @@ func TestWaitForCalendarRun_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 
 func TestWaitForInterval_ReturnsOnceTheIntervalPassed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		rec := jobs.NewRecorder(nopStore{}, "test", slog.New(slog.DiscardHandler))
+		job := jobs.NewHandle(jobs.Definition{Key: testInterval, Schedule: jobs.Interval{Every: 20 * time.Second}}, nil, nil)
 		since := time.Now()
 
 		done := make(chan bool, 1)
-		go func() { done <- rec.WaitForInterval(t.Context(), testInterval, 20*time.Second, since) }()
+		go func() { done <- jobs.WaitForInterval(t.Context(), job, since) }()
 		synctest.Wait()
 		require.Empty(t, done)
 		time.Sleep(20 * time.Second)

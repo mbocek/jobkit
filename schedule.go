@@ -1,9 +1,8 @@
 package jobs
 
 import (
-	"cmp"
-	"context"
 	"errors"
+	"reflect"
 	"time"
 )
 
@@ -70,6 +69,16 @@ func validateSchedule(def Definition, in ScheduleChange) (Schedule, error) {
 	}
 }
 
+// editable is whether validateSchedule can take an admin's change to a schedule like s.
+func editable(s Schedule) bool {
+	switch s.(type) {
+	case Interval, Daily, WorkingDays, Monthly:
+		return true
+	default:
+		return false
+	}
+}
+
 func validClock(hour, minute int) bool {
 	return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
 }
@@ -77,10 +86,14 @@ func validClock(hour, minute int) bool {
 // overrideOf is the stored override in force for a job whose default is def, in def's zone: the
 // store keeps no zone, and an override of another type, left by an older release, does not apply.
 func overrideOf(def, stored Schedule) (Schedule, bool) {
-	if stored == nil || !def.sameKind(stored) {
+	if stored == nil || !sameType(def, stored) {
 		return nil, false
 	}
 	return inZone(stored, zoneOf(def)), true
+}
+
+func sameType(a, b Schedule) bool {
+	return reflect.TypeOf(a) == reflect.TypeOf(b)
 }
 
 func zoneOf(s Schedule) *time.Location {
@@ -112,138 +125,56 @@ func inZone(s Schedule, loc *time.Location) Schedule {
 	}
 }
 
-// calendar is a schedule the scheduler fires itself at its occurrences.
-type calendar interface {
-	Schedule
-	// next is the first occurrence after anchor. One on the same day (month) as lastFired is skipped:
-	// moving the time later after today's run must not run the job twice today. A zero lastFired
-	// skips nothing.
-	next(anchor, lastFired time.Time) time.Time
-}
-
-func (d Daily) next(anchor, lastFired time.Time) time.Time {
-	loc := cmp.Or(d.Zone, time.UTC)
-	a := anchor.In(loc)
+func (d Daily) Next(t time.Time) time.Time {
+	loc := zoneOrUTC(d.Zone)
+	a := t.In(loc)
 	for i := 0; ; i++ {
 		c := time.Date(a.Year(), a.Month(), a.Day()+i, d.Hour, d.Minute, 0, 0, loc)
-		if c.After(anchor) && !sameDay(c, lastFired, loc) {
+		if c.After(t) {
 			return c
 		}
 	}
 }
 
-func (m Monthly) next(anchor, lastFired time.Time) time.Time {
-	loc := cmp.Or(m.Zone, time.UTC)
-	a := anchor.In(loc)
+func (m Monthly) Next(t time.Time) time.Time {
+	loc := zoneOrUTC(m.Zone)
+	a := t.In(loc)
 	for i := 0; ; i++ {
 		c := time.Date(a.Year(), a.Month()+time.Month(i), m.Day, m.Hour, m.Minute, 0, 0, loc)
-		if c.After(anchor) && !sameMonth(c, lastFired, loc) {
+		if c.After(t) {
 			return c
 		}
 	}
 }
 
-func sameDay(c, fired time.Time, loc *time.Location) bool {
-	if fired.IsZero() {
-		return false
-	}
-	f := fired.In(loc)
-	return c.Year() == f.Year() && c.YearDay() == f.YearDay()
+// oncePerPeriod is a calendar an admin can move: moving its time later after today's run must not
+// run the job twice today (this month).
+type oncePerPeriod interface {
+	samePeriod(a, b time.Time) bool
 }
 
-func sameMonth(c, fired time.Time, loc *time.Location) bool {
-	if fired.IsZero() {
-		return false
-	}
-	f := fired.In(loc)
-	return c.Year() == f.Year() && c.Month() == f.Month()
+func (d Daily) samePeriod(a, b time.Time) bool {
+	loc := zoneOrUTC(d.Zone)
+	a, b = a.In(loc), b.In(loc)
+	return a.Year() == b.Year() && a.YearDay() == b.YearDay()
 }
 
-// scheduleFor is the admin's override for key, or def when there is none.
-func (r *recorder) scheduleFor(key Key, def Schedule) Schedule {
-	if r == nil {
-		return def
-	}
-	if s, ok := overrideOf(def, r.settings.Load().schedules[key]); ok {
-		return s
-	}
-	return def
+func (m Monthly) samePeriod(a, b time.Time) bool {
+	loc := zoneOrUTC(m.Zone)
+	a, b = a.In(loc), b.In(loc)
+	return a.Year() == b.Year() && a.Month() == b.Month()
 }
 
-func (r *recorder) calendarFor(key Key, def calendar) calendar {
-	return r.scheduleFor(key, def).(calendar) //nolint:forcetypeassert // overrideOf keeps def's type
-}
-
-func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
-	if r == nil {
-		return def
+// nextOccurrence is the first occurrence of cal after anchor, skipping one in the period lastFired
+// already ran in; zero when cal has none. A zero lastFired skips nothing.
+func nextOccurrence(cal Calendar, anchor, lastFired time.Time) time.Time {
+	next := cal.Next(anchor)
+	period, ok := cal.(oncePerPeriod)
+	if !ok || lastFired.IsZero() {
+		return next
 	}
-	if every := intervalOf(r.settings.Load().schedules[key]); every > 0 {
-		return every
+	for !next.IsZero() && period.samePeriod(next, lastFired) {
+		next = cal.Next(next)
 	}
-	return def
-}
-
-// waitForInterval returns once the job's interval since `since` has passed, false when ctx ends.
-// An interval an admin changes meanwhile counts from since too.
-func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
-	for {
-		changed := r.changes()
-		wait := time.Until(since.Add(r.EveryFor(key, def)))
-		if wait <= 0 {
-			return true
-		}
-		if !sleepUnlessChanged(ctx, wait, changed) {
-			return false
-		}
-	}
-}
-
-// waitForCalendarRun returns the occurrence it woke for, false when ctx ends. Callers keep that
-// occurrence as lastFired and derive what the run covers from it, not from the wall clock: a wake
-// delayed past midnight still belongs to the day before. Only an occurrence that falls while it
-// waits fires; an earlier time set mid-wait is not caught up.
-func (r *recorder) waitForCalendarRun(ctx context.Context, key Key, def calendar, lastFired time.Time) (time.Time, bool) {
-	anchor := time.Now()
-	for {
-		changed := r.changes()
-		next := r.calendarFor(key, def).next(anchor, lastFired)
-		now := time.Now()
-		if !next.After(now) {
-			return next, true
-		}
-		anchor = now
-		// A job weeks from its next run beats meanwhile, or it would read as stale.
-		if !sleepUnlessChanged(ctx, min(next.Sub(now), beatWriteEvery), changed) {
-			return time.Time{}, false
-		}
-		r.Beat(ctx, key, nil)
-	}
-}
-
-// lastRunAt seeds a calendar job's lastFired when it takes over, so the same-day guard survives a
-// restart or a leadership handover. Zero when the job never ran or the read failed.
-func (r *recorder) lastRunAt(ctx context.Context, key Key) time.Time {
-	if r == nil {
-		return time.Time{}
-	}
-	last, err := r.store.LastRunAt(ctx, key)
-	if err != nil {
-		return time.Time{}
-	}
-	return last
-}
-
-// sleepUnlessChanged returns early, and true, when changed fires; false when ctx ends.
-func sleepUnlessChanged(ctx context.Context, d time.Duration, changed <-chan struct{}) bool {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	case <-changed:
-		return true
-	}
+	return next
 }
