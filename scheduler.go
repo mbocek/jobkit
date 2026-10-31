@@ -57,10 +57,6 @@ type scheduledJob struct {
 }
 
 func New(cfg Config) *Scheduler {
-	return newScheduler(cfg, wallClock{})
-}
-
-func newScheduler(cfg Config, c clock) *Scheduler {
 	leaders := cfg.Leaders
 	if leaders == nil {
 		leaders = singleLeader{}
@@ -68,7 +64,7 @@ func newScheduler(cfg Config, c clock) *Scheduler {
 	return &Scheduler{
 		reg:     newRegistry(cfg.Catalog),
 		store:   cfg.Store,
-		rec:     newRecorder(cfg.Store, cfg.Host, cfg.Log, c),
+		rec:     newRecorder(cfg.Store, cfg.Host, cfg.Log),
 		leaders: leaders,
 		log:     cfg.Log.With("component", "job_scheduler"),
 	}
@@ -161,16 +157,15 @@ func (s *Scheduler) loop(ctx context.Context, sj scheduledJob) {
 }
 
 func (s *Scheduler) intervalLoop(ctx context.Context, sj scheduledJob) {
-	c := s.rec.clockOrSystem()
 	if sj.job.RunAtStart {
 		s.cycleUnlessPaused(ctx, sj)
 	}
-	since := c.Now()
+	since := time.Now()
 	for {
-		if !s.waitInterval(ctx, sj, c, since) {
+		if !s.waitInterval(ctx, sj, since) {
 			return
 		}
-		since = c.Now()
+		since = time.Now()
 		s.cycleUnlessPaused(ctx, sj)
 	}
 }
@@ -183,21 +178,21 @@ func (s *Scheduler) cycleUnlessPaused(ctx context.Context, sj scheduledJob) {
 	s.runCycle(ctx, sj, time.Time{})
 }
 
-func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, c clock, since time.Time) bool {
+func (s *Scheduler) waitInterval(ctx context.Context, sj scheduledJob, since time.Time) bool {
 	key := sj.job.Key
 	if sj.job.Poll > 0 {
-		return waitUntil(ctx, c, since.Add(sj.job.Poll))
+		return waitUntil(ctx, since.Add(sj.job.Poll))
 	}
 	return s.rec.waitForInterval(ctx, key, time.Duration(sj.def.Schedule.EverySeconds)*time.Second, since)
 }
 
-func waitUntil(ctx context.Context, c clock, due time.Time) bool {
+func waitUntil(ctx context.Context, due time.Time) bool {
 	for {
-		wait := due.Sub(c.Now())
+		wait := time.Until(due)
 		if wait <= 0 {
 			return true
 		}
-		if !sleep(ctx, c, min(wait, settingsWakeEvery)) {
+		if !sleep(ctx, min(wait, settingsWakeEvery)) {
 			return false
 		}
 	}
@@ -205,11 +200,10 @@ func waitUntil(ctx context.Context, c clock, due time.Time) bool {
 
 func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob) {
 	key := sj.job.Key
-	c := s.rec.clockOrSystem()
 	lastFired := s.rec.lastRunAt(ctx, key)
 	for {
 		s.rec.Beat(ctx, key, nil)
-		next := nextCalendarRun(s.rec.scheduleFor(key, sj.def.Schedule), c.Now(), lastFired)
+		next := nextCalendarRun(s.rec.scheduleFor(key, sj.def.Schedule), time.Now(), lastFired)
 		s.log.Info("scheduled next job run", "job", string(key), "next_run_at", next)
 		fired, ok := s.rec.waitForCalendarRun(ctx, key, sj.def.Schedule, lastFired)
 		if !ok {
@@ -225,7 +219,7 @@ func (s *Scheduler) calendarLoop(ctx context.Context, sj scheduledJob) {
 }
 
 func (s *Scheduler) runCycle(ctx context.Context, sj scheduledJob, at time.Time) {
-	started := s.rec.clockOrSystem().Now()
+	started := time.Now()
 	out := sj.job.Run(ctx, Cycle{At: at, Schedule: s.rec.scheduleFor(sj.job.Key, sj.def.Schedule)})
 	s.record(ctx, sj, started, out)
 }

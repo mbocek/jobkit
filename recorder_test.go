@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,9 +21,9 @@ const (
 	recPoller  jobs.Key = "rec_poller"
 )
 
-func newMemRecorder(clock jobs.Clock) (*jobs.Recorder, *memstore.Store) {
+func newMemRecorder() (*jobs.Recorder, *memstore.Store) {
 	store := memstore.New()
-	return jobs.NewRecorder(store, "api-test", slog.New(slog.DiscardHandler), jobs.WithClock(clock)), store
+	return jobs.NewRecorder(store, "api-test", slog.New(slog.DiscardHandler)), store
 }
 
 func memOverview(t *testing.T, store jobs.Store) jobs.Overview {
@@ -46,125 +47,137 @@ func (failingStore) Schedules(context.Context) (map[jobs.Key]jobs.Schedule, erro
 }
 
 func TestRecordRunItems_WritesRunAndStatus(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
-	started := clock.Now().Add(-3 * time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
+		started := time.Now().Add(-3 * time.Second)
 
-	rec.RecordRunItems(context.Background(), recCleanup, started, 42, nil)
+		rec.RecordRunItems(context.Background(), recCleanup, started, 42, nil)
 
-	ov := memOverview(t, store)
-	runs := ov.Runs[recCleanup]
-	require.Len(t, runs, 1)
-	require.Equal(t, jobs.RunOK, runs[0].Status)
-	require.NotNil(t, runs[0].Items)
-	require.Equal(t, 42, *runs[0].Items)
-	require.Equal(t, "api-test", runs[0].Host)
-	require.Equal(t, started, runs[0].StartedAt)
-	require.Equal(t, clock.Now(), runs[0].FinishedAt)
+		ov := memOverview(t, store)
+		runs := ov.Runs[recCleanup]
+		require.Len(t, runs, 1)
+		require.Equal(t, jobs.RunOK, runs[0].Status)
+		require.NotNil(t, runs[0].Items)
+		require.Equal(t, 42, *runs[0].Items)
+		require.Equal(t, "api-test", runs[0].Host)
+		require.Equal(t, started, runs[0].StartedAt)
+		require.Equal(t, time.Now(), runs[0].FinishedAt)
 
-	status, ok := ov.Statuses[recCleanup]
-	require.True(t, ok)
-	require.NotNil(t, status.LastOKAt)
-	require.Nil(t, status.LastErrorAt)
-	require.Equal(t, clock.Now(), status.LastBeatAt)
+		status, ok := ov.Statuses[recCleanup]
+		require.True(t, ok)
+		require.NotNil(t, status.LastOKAt)
+		require.Nil(t, status.LastErrorAt)
+		require.Equal(t, time.Now(), status.LastBeatAt)
+	})
 }
 
 func TestRecordRun_FailureKeepsErrorAndNoItems(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
 
-	rec.RecordRun(context.Background(), recDigest, clock.Now().Add(-time.Second), errors.New("feed 503"))
+		rec.RecordRun(context.Background(), recDigest, time.Now().Add(-time.Second), errors.New("feed 503"))
 
-	ov := memOverview(t, store)
-	runs := ov.Runs[recDigest]
-	require.Len(t, runs, 1)
-	require.Equal(t, jobs.RunFailed, runs[0].Status)
-	require.Nil(t, runs[0].Items)
-	require.Contains(t, runs[0].Error, "feed 503")
+		ov := memOverview(t, store)
+		runs := ov.Runs[recDigest]
+		require.Len(t, runs, 1)
+		require.Equal(t, jobs.RunFailed, runs[0].Status)
+		require.Nil(t, runs[0].Items)
+		require.Contains(t, runs[0].Error, "feed 503")
 
-	status := ov.Statuses[recDigest]
-	require.NotNil(t, status.LastErrorAt)
-	require.Contains(t, status.LastError, "feed 503")
+		status := ov.Statuses[recDigest]
+		require.NotNil(t, status.LastErrorAt)
+		require.Contains(t, status.LastError, "feed 503")
+	})
 }
 
 func TestRecordRun_CancelledContextIsInterruptedAndStillWritten(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
 
-	rec.RecordRun(ctx, recDigest, clock.Now().Add(-time.Minute), context.Canceled)
+		rec.RecordRun(ctx, recDigest, time.Now().Add(-time.Minute), context.Canceled)
 
-	runs := memOverview(t, store).Runs[recDigest]
-	require.Len(t, runs, 1)
-	require.Equal(t, jobs.RunInterrupted, runs[0].Status)
+		runs := memOverview(t, store).Runs[recDigest]
+		require.Len(t, runs, 1)
+		require.Equal(t, jobs.RunInterrupted, runs[0].Status)
+	})
 }
 
 func TestRecordRun_KeepsNinetyDaysOfRuns(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
-	ctx := context.Background()
-	for _, seed := range []struct {
-		host string
-		age  time.Duration
-	}{{"old", 91 * 24 * time.Hour}, {"kept", 89 * 24 * time.Hour}} {
-		at := clock.Now().Add(-seed.age)
-		require.NoError(t, store.WriteRun(ctx, jobs.Run{
-			Job: recCleanup, StartedAt: at, FinishedAt: at, Status: jobs.RunOK, Host: seed.host,
-		}, 1000*24*time.Hour))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
+		ctx := context.Background()
+		for _, seed := range []struct {
+			host string
+			age  time.Duration
+		}{{"old", 91 * 24 * time.Hour}, {"kept", 89 * 24 * time.Hour}} {
+			at := time.Now().Add(-seed.age)
+			require.NoError(t, store.WriteRun(ctx, jobs.Run{
+				Job: recCleanup, StartedAt: at, FinishedAt: at, Status: jobs.RunOK, Host: seed.host,
+			}, 1000*24*time.Hour))
+		}
 
-	rec.RecordRunItems(ctx, recCleanup, clock.Now(), 0, nil)
+		rec.RecordRunItems(ctx, recCleanup, time.Now(), 0, nil)
 
-	hosts := make([]string, 0, 2)
-	for _, run := range memOverview(t, store).Runs[recCleanup] {
-		hosts = append(hosts, run.Host)
-	}
-	require.Equal(t, []string{"api-test", "kept"}, hosts)
+		hosts := make([]string, 0, 2)
+		for _, run := range memOverview(t, store).Runs[recCleanup] {
+			hosts = append(hosts, run.Host)
+		}
+		require.Equal(t, []string{"api-test", "kept"}, hosts)
+	})
 }
 
 func TestBeat_ThrottledToOneWritePerMinuteWhileOutcomeHolds(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
-	first := clock.Now()
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
+		first := time.Now()
 
-	rec.Beat(context.Background(), recPoller, nil)
-	clock.Advance(30 * time.Second)
-	rec.Beat(context.Background(), recPoller, nil)
+		rec.Beat(context.Background(), recPoller, nil)
+		time.Sleep(30 * time.Second)
+		rec.Beat(context.Background(), recPoller, nil)
 
-	status := memOverview(t, store).Statuses[recPoller]
-	require.Equal(t, first, status.LastBeatAt, "second beat inside the minute is not written")
+		status := memOverview(t, store).Statuses[recPoller]
+		require.Equal(t, first, status.LastBeatAt, "second beat inside the minute is not written")
 
-	clock.Advance(31 * time.Second)
-	rec.Beat(context.Background(), recPoller, nil)
+		time.Sleep(31 * time.Second)
+		rec.Beat(context.Background(), recPoller, nil)
 
-	status = memOverview(t, store).Statuses[recPoller]
-	require.Equal(t, clock.Now(), status.LastBeatAt)
+		status = memOverview(t, store).Statuses[recPoller]
+		require.Equal(t, time.Now(), status.LastBeatAt)
+	})
 }
 
 func TestBeat_OutcomeChangeIsWrittenImmediately(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
 
-	rec.Beat(context.Background(), recPoller, nil)
-	clock.Advance(5 * time.Second)
-	rec.Beat(context.Background(), recPoller, errors.New("db gone"))
+		rec.Beat(context.Background(), recPoller, nil)
+		time.Sleep(5 * time.Second)
+		rec.Beat(context.Background(), recPoller, errors.New("db gone"))
 
-	status := memOverview(t, store).Statuses[recPoller]
-	require.NotNil(t, status.LastErrorAt)
-	require.Equal(t, clock.Now(), *status.LastErrorAt)
-	require.Contains(t, status.LastError, "db gone")
+		status := memOverview(t, store).Statuses[recPoller]
+		require.NotNil(t, status.LastErrorAt)
+		require.Equal(t, time.Now(), *status.LastErrorAt)
+		require.Contains(t, status.LastError, "db gone")
 
-	clock.Advance(5 * time.Second)
-	rec.Beat(context.Background(), recPoller, nil)
+		time.Sleep(5 * time.Second)
+		rec.Beat(context.Background(), recPoller, nil)
 
-	status = memOverview(t, store).Statuses[recPoller]
-	require.Equal(t, clock.Now(), *status.LastOKAt, "recovery is written at once too")
-	require.Contains(t, status.LastError, "db gone", "the last error stays visible after recovery")
+		status = memOverview(t, store).Statuses[recPoller]
+		require.Equal(t, time.Now(), *status.LastOKAt, "recovery is written at once too")
+		require.Contains(t, status.LastError, "db gone", "the last error stays visible after recovery")
+	})
 }
 
 func TestBeat_CancelledContextWritesNothing(t *testing.T) {
-	rec, store := newMemRecorder(&fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)})
+	rec, store := newMemRecorder()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -189,7 +202,7 @@ func TestNilRecorder_RecordsNothingAndIsNeverPaused(t *testing.T) {
 }
 
 func TestRecorder_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
-	rec, store := newMemRecorder(jobs.SystemClock())
+	rec, store := newMemRecorder()
 	ctx := context.Background()
 	require.NoError(t, rec.RefreshSettings(ctx))
 	require.False(t, rec.Paused(recPoller))
@@ -217,7 +230,7 @@ func TestRecorder_FailedRefreshKeepsTheLastKnownPauses(t *testing.T) {
 // Run with -race: SetPaused and a refresh share the paused set, and a write during iteration is a
 // fatal "concurrent map iteration and map write", not a wrong answer.
 func TestRecorder_SetPausedDuringRefreshIsRaceFree(t *testing.T) {
-	rec, store := newMemRecorder(jobs.SystemClock())
+	rec, store := newMemRecorder()
 	ctx := context.Background()
 	require.NoError(t, store.Pause(ctx, recPoller, "race", uuid.Nil))
 
@@ -236,7 +249,7 @@ func TestRecorder_SetPausedDuringRefreshIsRaceFree(t *testing.T) {
 }
 
 func TestRecorder_RefreshPicksUpScheduleOverrides(t *testing.T) {
-	rec, store := newMemRecorder(jobs.SystemClock())
+	rec, store := newMemRecorder()
 	ctx := context.Background()
 	require.Equal(t, 24*time.Hour, rec.EveryFor(recCleanup, 24*time.Hour))
 
@@ -249,49 +262,45 @@ func TestRecorder_RefreshPicksUpScheduleOverrides(t *testing.T) {
 }
 
 func TestRecorder_WaitForIntervalFollowsAShorterOverride(t *testing.T) {
-	start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
-	clock := &fakeClock{now: start}
-	rec, _ := newMemRecorder(clock)
-	override := jobs.Every(time.Minute)
-	rec.SetSchedule(recCleanup, &override)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+		travelTo(start)
+		rec, _ := newMemRecorder()
+		override := jobs.Every(time.Minute)
+		rec.SetSchedule(recCleanup, &override)
 
-	done := make(chan bool, 1)
-	go func() { done <- rec.WaitForInterval(context.Background(), recCleanup, 24*time.Hour, start) }()
+		done := make(chan bool, 1)
+		go func() { done <- rec.WaitForInterval(context.Background(), recCleanup, 24*time.Hour, start) }()
 
-	clock.awaitSleeper(t)
-	clock.Advance(30 * time.Second)
-	clock.awaitSleeper(t)
-	clock.Advance(30 * time.Second)
+		time.Sleep(time.Minute)
 
-	select {
-	case ok := <-done:
-		require.True(t, ok)
-	case <-time.After(2 * time.Second):
-		t.Fatal("the day-long default applied instead of the one-minute override")
-	}
+		require.True(t, received(t, done), "the day-long default applied instead of the one-minute override")
+	})
 }
 
 func TestRecorder_WaitForIntervalStopsWithTheContext(t *testing.T) {
-	rec, _ := newMemRecorder(&fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)})
+	rec, _ := newMemRecorder()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.False(t, rec.WaitForInterval(ctx, recCleanup, time.Hour, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)))
+	require.False(t, rec.WaitForInterval(ctx, recCleanup, time.Hour, time.Now()))
 }
 
 func TestRecorder_LastRunAtSeedsTheSameDayGuard(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
-	rec, store := newMemRecorder(clock)
-	ctx := context.Background()
-	require.True(t, rec.LastRunAt(ctx, recDigest).IsZero())
+	synctest.Test(t, func(t *testing.T) {
+		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		rec, store := newMemRecorder()
+		ctx := context.Background()
+		require.True(t, rec.LastRunAt(ctx, recDigest).IsZero())
 
-	ok := clock.Now().Add(-2 * time.Hour)
-	interrupted := clock.Now().Add(-time.Hour)
-	require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: ok, FinishedAt: ok, Status: jobs.RunOK, Host: "a"}, 90*24*time.Hour))
-	require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: interrupted, FinishedAt: interrupted, Status: jobs.RunInterrupted, Host: "a"}, 90*24*time.Hour))
+		ok := time.Now().Add(-2 * time.Hour)
+		interrupted := time.Now().Add(-time.Hour)
+		require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: ok, FinishedAt: ok, Status: jobs.RunOK, Host: "a"}, 90*24*time.Hour))
+		require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: interrupted, FinishedAt: interrupted, Status: jobs.RunInterrupted, Host: "a"}, 90*24*time.Hour))
 
-	require.Equal(t, ok, rec.LastRunAt(ctx, recDigest),
-		"an interrupted run did not do the work and must not block a re-run today")
+		require.Equal(t, ok, rec.LastRunAt(ctx, recDigest),
+			"an interrupted run did not do the work and must not block a re-run today")
+	})
 }
 
 func TestRecorder_LastRunAtIsZeroWhenTheReadFails(t *testing.T) {

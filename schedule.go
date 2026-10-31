@@ -147,14 +147,12 @@ func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
 
 // waitForInterval returns once the job's interval since `since` has passed, false when ctx ends.
 func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
-	c := r.clockOrSystem()
 	for {
-		due := since.Add(r.EveryFor(key, def))
-		wait := due.Sub(c.Now())
+		wait := time.Until(since.Add(r.EveryFor(key, def)))
 		if wait <= 0 {
 			return true
 		}
-		if !sleep(ctx, c, min(wait, settingsWakeEvery)) {
+		if !sleep(ctx, min(wait, settingsWakeEvery)) {
 			return false
 		}
 	}
@@ -165,16 +163,15 @@ func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Durati
 // delayed past midnight still belongs to the day before. Only an occurrence that falls while it
 // waits fires; an earlier time set mid-wait is not caught up.
 func (r *recorder) waitForCalendarRun(ctx context.Context, key Key, def Schedule, lastFired time.Time) (time.Time, bool) {
-	c := r.clockOrSystem()
-	anchor := c.Now()
+	anchor := time.Now()
 	for {
 		next := nextCalendarRun(r.scheduleFor(key, def), anchor, lastFired)
-		now := c.Now()
+		now := time.Now()
 		if !next.After(now) {
 			return next, true
 		}
 		anchor = now
-		if !sleep(ctx, c, min(next.Sub(now), settingsWakeEvery)) {
+		if !sleep(ctx, min(next.Sub(now), settingsWakeEvery)) {
 			return time.Time{}, false
 		}
 		r.Beat(ctx, key, nil)
@@ -194,18 +191,11 @@ func (r *recorder) lastRunAt(ctx context.Context, key Key) time.Time {
 	return last
 }
 
-func sleep(ctx context.Context, c clock, d time.Duration) bool {
+func sleep(ctx context.Context, d time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false
-	case <-c.After(d):
+	case <-time.After(d):
 		return true
 	}
-}
-
-func (r *recorder) clockOrSystem() clock {
-	if r == nil {
-		return wallClock{}
-	}
-	return r.clock
 }

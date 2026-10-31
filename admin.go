@@ -89,7 +89,7 @@ func (s *Scheduler) Overview(ctx context.Context, runsPerJob int) ([]JobView, er
 	if err != nil {
 		return nil, err
 	}
-	now := s.rec.clockOrSystem().Now()
+	now := time.Now()
 	registered := s.reg.jobs()
 	views := make([]JobView, 0, len(registered))
 	for _, job := range registered {

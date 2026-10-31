@@ -10,7 +10,6 @@ import (
 
 type (
 	Recorder      = recorder
-	Clock         = clock
 	Registry      = registry
 	RegisteredJob = registeredJob
 	SingleLeader  = singleLeader
@@ -50,20 +49,8 @@ var (
 	MaxPauseReasonLen    = maxPauseReasonLen
 )
 
-func SystemClock() Clock { return wallClock{} }
-
-type Option func(*Recorder)
-
-func WithClock(c Clock) Option {
-	return func(r *Recorder) { r.clock = c }
-}
-
-func NewRecorder(store Store, host string, log *slog.Logger, opts ...Option) *Recorder {
-	r := newRecorder(store, host, log, wallClock{})
-	for _, opt := range opts {
-		opt(r)
-	}
-	return r
+func NewRecorder(store Store, host string, log *slog.Logger) *Recorder {
+	return newRecorder(store, host, log)
 }
 
 func NewRegistry(defs []Definition) *Registry {
@@ -77,10 +64,6 @@ func NewScheduler(reg *Registry, rec *Recorder, leaders LeaderProvider, log *slo
 		store = rec.store
 	}
 	return &Scheduler{reg: reg, store: store, rec: rec, leaders: leaders, log: log.With("component", "job_scheduler")}
-}
-
-func NewWithClock(cfg Config, c Clock) *Scheduler {
-	return newScheduler(cfg, c)
 }
 
 func (r *Registry) MarkStarted(key Key) {

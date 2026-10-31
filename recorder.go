@@ -33,7 +33,6 @@ type recorder struct {
 	store Store
 	host  string
 	log   *slog.Logger
-	clock clock
 
 	mu    sync.Mutex
 	marks map[Key]beatMark
@@ -44,12 +43,11 @@ type recorder struct {
 	settingsVersion uint64
 }
 
-func newRecorder(store Store, host string, log *slog.Logger, c clock) *recorder {
+func newRecorder(store Store, host string, log *slog.Logger) *recorder {
 	return &recorder{
 		store:     store,
 		host:      host,
 		log:       log.With("component", "job_recorder"),
-		clock:     c,
 		marks:     map[Key]beatMark{},
 		paused:    map[Key]bool{},
 		schedules: map[Key]Schedule{},
@@ -63,7 +61,7 @@ func (r *recorder) Beat(ctx context.Context, key Key, err error) {
 	if ctx.Err() != nil {
 		return
 	}
-	now := r.clock.Now()
+	now := time.Now()
 	failed := err != nil
 	if !r.beatDue(key, now, failed) {
 		return
@@ -91,7 +89,7 @@ func (r *recorder) writeRun(ctx context.Context, key Key, startedAt time.Time, i
 	status := runStatusOf(ctx, err)
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runWriteTimeout)
 	defer cancel()
-	now := r.clock.Now()
+	now := time.Now()
 	run := Run{
 		Job:        key,
 		StartedAt:  startedAt,
