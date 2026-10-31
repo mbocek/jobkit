@@ -63,3 +63,12 @@ func TestSingleLeader_RunsTheJobInPlace(t *testing.T) {
 
 	require.True(t, ran, "Run returns once the job returns")
 }
+
+func testDefinition(key jobs.Key) jobs.Definition {
+	for _, def := range testDefinitions() {
+		if def.Key == key {
+			return def
+		}
+	}
+	panic("no test definition for " + string(key))
+}

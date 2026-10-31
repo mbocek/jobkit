@@ -20,7 +20,7 @@ func newMemSettings() (*jobs.SettingsCache, *memstore.Store) {
 }
 
 func cleanupHandle(settings *jobs.SettingsCache) jobs.Handle {
-	return jobs.NewHandle(jobs.Definition{Key: recCleanup, Schedule: jobs.Interval{Every: 24 * time.Hour}}, nil, settings)
+	return jobs.NewHandle(jobs.Definition{Key: recCleanup, Schedule: jobs.Interval{Every: 24 * time.Hour}, Editable: true}, nil, settings)
 }
 
 func TestSettings_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
@@ -29,12 +29,12 @@ func TestSettings_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
 	require.NoError(t, settings.Refresh(ctx))
 	require.False(t, settings.Paused(recPoller))
 
-	require.NoError(t, store.Pause(ctx, recPoller, "bank maintenance", ""))
+	pauseInStore(t, store, recPoller, "bank maintenance")
 	require.False(t, settings.Paused(recPoller), "another replica's pause lands only on refresh")
 	require.NoError(t, settings.Refresh(ctx))
 	require.True(t, settings.Paused(recPoller))
 
-	_, err := store.Resume(ctx, recPoller)
+	_, err := store.SetPause(ctx, recPoller, nil)
 	require.NoError(t, err)
 	require.NoError(t, settings.Refresh(ctx))
 	require.False(t, settings.Paused(recPoller))
@@ -54,7 +54,7 @@ func TestSettings_FailedRefreshKeepsTheLastKnownPauses(t *testing.T) {
 func TestSettings_SetPausedDuringRefreshIsRaceFree(t *testing.T) {
 	settings, store := newMemSettings()
 	ctx := context.Background()
-	require.NoError(t, store.Pause(ctx, recPoller, "race", ""))
+	pauseInStore(t, store, recPoller, "race")
 
 	done := make(chan struct{})
 	go func() {
@@ -76,17 +76,17 @@ func TestSettings_RefreshPicksUpScheduleOverrides(t *testing.T) {
 	job := cleanupHandle(settings)
 	require.Equal(t, jobs.Interval{Every: 24 * time.Hour}, job.Schedule())
 
-	require.NoError(t, store.SetSchedule(ctx, recCleanup, jobs.Interval{Every: 15 * time.Minute}, ""))
+	overrideInStore(t, store, recCleanup, jobs.ScheduleChange{Every: 15 * time.Minute})
 	require.NoError(t, settings.Refresh(ctx))
 	require.Equal(t, jobs.Interval{Every: 15 * time.Minute}, job.Schedule())
 
-	settings.SetSchedule(recCleanup, nil)
+	settings.ResetSchedule(recCleanup)
 	require.Equal(t, jobs.Interval{Every: 24 * time.Hour}, job.Schedule())
 }
 
 func TestSettings_AnOverrideOfAnotherTypeDoesNotApply(t *testing.T) {
 	settings, _ := newMemSettings()
-	settings.SetSchedule(recCleanup, jobs.Daily{Hour: 3})
+	settings.SetSchedule(recCleanup, jobs.ScheduleChange{Hour: 3})
 
 	require.Equal(t, jobs.Interval{Every: 24 * time.Hour}, cleanupHandle(settings).Schedule(),
 		"an override left by a release where the job had another schedule")
@@ -97,7 +97,7 @@ func TestWaitForInterval_FollowsAShorterOverride(t *testing.T) {
 		start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 		travelTo(start)
 		settings, _ := newMemSettings()
-		settings.SetSchedule(recCleanup, jobs.Interval{Every: time.Minute})
+		settings.SetSchedule(recCleanup, jobs.ScheduleChange{Every: time.Minute})
 
 		done := make(chan bool, 1)
 		go func() { done <- jobs.WaitForInterval(context.Background(), cleanupHandle(settings), start) }()
@@ -125,7 +125,7 @@ func TestWaitForInterval_TakesAShorterOverrideAtOnce(t *testing.T) {
 		synctest.Wait()
 
 		time.Sleep(time.Second)
-		settings.SetSchedule(recCleanup, jobs.Interval{Every: 2 * time.Second})
+		settings.SetSchedule(recCleanup, jobs.ScheduleChange{Every: 2 * time.Second})
 		time.Sleep(time.Second)
 
 		require.True(t, received(t, done), "the override counts from since, not from the next wake")
@@ -190,4 +190,16 @@ func TestHandle_ChangedFiresOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing
 		require.NoError(t, err)
 		received(t, changed)
 	})
+}
+
+func pauseInStore(t *testing.T, store jobs.Store, key jobs.Key, reason string) {
+	t.Helper()
+	_, err := store.SetPause(context.Background(), key, &jobs.Pause{Reason: reason})
+	require.NoError(t, err)
+}
+
+func overrideInStore(t *testing.T, store jobs.Store, key jobs.Key, change jobs.ScheduleChange) {
+	t.Helper()
+	_, err := store.SetSchedule(context.Background(), key, &jobs.Override{Change: change})
+	require.NoError(t, err)
 }

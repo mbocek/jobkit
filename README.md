@@ -157,8 +157,7 @@ The overview and the switches an admin page needs are methods on the `Scheduler`
 
 Each of them answers `ErrUnknownJob` for a key outside the catalog. A change applies on this
 replica at once and reaches the others with their next refresh, within 30 s. `by` names who made
-the change, as the application identifies its users; empty records nobody. `pgstore` keeps it in a
-UUID column and refuses any other value.
+the change, as the application identifies its users; empty records nobody.
 
 `JobView.Health` is one of:
 
@@ -192,11 +191,13 @@ func TestContract(t *testing.T) {
 }
 ```
 
-The core validates a pause reason and a schedule before it hands them over, hands a schedule over
-without its zone (it reads the override in the zone of the job's default), and ignores a stored
-schedule whose type is not the job's, so a store keeps what it is given and needs no catalog.
-`WriteRun` stores the run, updates the job's status and drops its runs older than the retention in
-one step. `memstore` is the shortest complete implementation.
+A store keeps what it is given and needs no catalog: the core validates a pause reason and a
+schedule change before it hands them over, and an override is the admin's `ScheduleChange`, which
+the core re-applies to the job's current default on every read (a change the job can no longer
+take, left by a release where it had another schedule type or looser bounds, does not apply).
+`SetPause` and `SetSchedule` stamp the time on the store's own clock and take `nil` to resume or
+reset. `WriteRun` stores the run, updates the job's status and drops its runs older than the
+retention in one step. `memstore` is the shortest complete implementation.
 
 **Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
 context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`

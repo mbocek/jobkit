@@ -48,8 +48,9 @@ func NewSettingsCache(store Store, log *slog.Logger) *SettingsCache {
 
 func (c *SettingsCache) Paused(key Key) bool                        { return c.paused(key) }
 func (c *SettingsCache) SetPaused(key Key, paused bool)             { c.setPaused(key, paused) }
-func (c *SettingsCache) SetSchedule(key Key, s Schedule)            { c.setSchedule(key, s) }
-func (c *SettingsCache) ScheduleFor(key Key, def Schedule) Schedule { return c.scheduleFor(key, def) }
+func (c *SettingsCache) SetSchedule(key Key, change ScheduleChange) { c.setSchedule(key, change) }
+func (c *SettingsCache) ResetSchedule(key Key)                      { c.resetSchedule(key) }
+func (c *SettingsCache) ScheduleFor(def Definition) Schedule        { return c.scheduleFor(def) }
 func (c *SettingsCache) Refresh(ctx context.Context) error          { return c.refresh(ctx) }
 func (c *SettingsCache) LoadAtStartup(ctx context.Context)          { c.loadAtStartup(ctx) }
 

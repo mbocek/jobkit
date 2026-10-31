@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"errors"
-	"reflect"
 	"time"
 )
 
@@ -11,8 +10,9 @@ var (
 	ErrScheduleInvalid     = errors.New("jobs: schedule out of range for this job")
 )
 
-// ScheduleChange is an admin's edit of a job's schedule; SetSchedule reads only the fields of the
-// job's own schedule type.
+// ScheduleChange is an admin's edit of a job's schedule, and what a Store keeps of it: the
+// override in force is the change re-applied to the job's current default. Edit reads only the
+// fields of its own type and refuses a change that sets any other.
 type ScheduleChange struct {
 	Every             time.Duration
 	Day, Hour, Minute int
@@ -37,8 +37,6 @@ func intervalOf(s Schedule) time.Duration {
 	return 0
 }
 
-// validateSchedule returns the override as it is stored: the job's own type, calendar times in the
-// zone of the job's default schedule.
 func validateSchedule(def Definition, in ScheduleChange) (Schedule, error) {
 	e, ok := def.Schedule.(Editable)
 	if !def.Editable || !ok {
@@ -47,8 +45,22 @@ func validateSchedule(def Definition, in ScheduleChange) (Schedule, error) {
 	return e.Edit(in)
 }
 
+// overrideOf is the override in force for def: change re-applied to its current default. A change
+// the job can no longer take (left by a release where it had another schedule type, looser bounds
+// or an editable schedule) does not apply.
+func overrideOf(def Definition, change ScheduleChange) (Schedule, bool) {
+	s, err := validateSchedule(def, change)
+	if err != nil {
+		return nil, false
+	}
+	return s, true
+}
+
 func (i Interval) Edit(in ScheduleChange) (Schedule, error) {
 	every := in.Every
+	if in.Day != 0 || in.Hour != 0 || in.Minute != 0 {
+		return nil, ErrScheduleInvalid
+	}
 	if every <= 0 || every < i.Min || (i.Max > 0 && every > i.Max) || (i.Step > 0 && every%i.Step != 0) {
 		return nil, ErrScheduleInvalid
 	}
@@ -56,14 +68,14 @@ func (i Interval) Edit(in ScheduleChange) (Schedule, error) {
 }
 
 func (d Daily) Edit(in ScheduleChange) (Schedule, error) {
-	if !validClock(in.Hour, in.Minute) {
+	if in.Every != 0 || in.Day != 0 || !validClock(in.Hour, in.Minute) {
 		return nil, ErrScheduleInvalid
 	}
 	return Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
 }
 
 func (w WorkingDays) Edit(in ScheduleChange) (Schedule, error) {
-	if !validClock(in.Hour, in.Minute) {
+	if in.Every != 0 || in.Day != 0 || !validClock(in.Hour, in.Minute) {
 		return nil, ErrScheduleInvalid
 	}
 	return WorkingDays{Hour: in.Hour, Minute: in.Minute, Zone: w.Zone}, nil
@@ -71,7 +83,7 @@ func (w WorkingDays) Edit(in ScheduleChange) (Schedule, error) {
 
 // Edit takes a day up to the 28th, so the schedule fires in every month.
 func (m Monthly) Edit(in ScheduleChange) (Schedule, error) {
-	if !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {
+	if in.Every != 0 || !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {
 		return nil, ErrScheduleInvalid
 	}
 	return Monthly{Day: in.Day, Hour: in.Hour, Minute: in.Minute, Zone: m.Zone}, nil
@@ -79,44 +91,6 @@ func (m Monthly) Edit(in ScheduleChange) (Schedule, error) {
 
 func validClock(hour, minute int) bool {
 	return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
-}
-
-// overrideOf is the stored override in force for a job whose default is def, in def's zone: the
-// store keeps no zone, and an override of another type, left by an older release, does not apply.
-func overrideOf(def, stored Schedule) (Schedule, bool) {
-	if stored == nil || reflect.TypeOf(def) != reflect.TypeOf(stored) {
-		return nil, false
-	}
-	return inZone(stored, zoneOf(def)), true
-}
-
-func zoneOf(s Schedule) *time.Location {
-	switch v := s.(type) {
-	case Daily:
-		return v.Zone
-	case Monthly:
-		return v.Zone
-	case WorkingDays:
-		return v.Zone
-	default:
-		return nil
-	}
-}
-
-func inZone(s Schedule, loc *time.Location) Schedule {
-	switch v := s.(type) {
-	case Daily:
-		v.Zone = loc
-		return v
-	case Monthly:
-		v.Zone = loc
-		return v
-	case WorkingDays:
-		v.Zone = loc
-		return v
-	default:
-		return s
-	}
 }
 
 func (d Daily) Next(t time.Time) time.Time {

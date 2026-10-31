@@ -35,7 +35,7 @@ func Example() {
 	cancel()
 	wg.Wait()
 
-	overview, _ := store.Overview(context.Background(), 10)
+	overview, _ := store.Snapshot(context.Background(), 10)
 	run := overview.Runs[cleanup][0]
 	fmt.Println(run.Status, *run.Items)
 	// Output: ok 3

@@ -73,15 +73,19 @@ func (s *recordingStore) pause(key jobs.Key) {
 func (s *recordingStore) Settings(context.Context) (jobs.Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return jobs.Settings{Paused: s.paused, Schedules: map[jobs.Key]jobs.Schedule{}}, nil
+	return jobs.Settings{Paused: s.paused, Schedules: map[jobs.Key]jobs.ScheduleChange{}}, nil
 }
 
-func (s *recordingStore) Resume(_ context.Context, key jobs.Key) (bool, error) {
+func (s *recordingStore) SetPause(_ context.Context, key jobs.Key, p *jobs.Pause) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	wasPaused := s.paused[key]
-	delete(s.paused, key)
-	return wasPaused, nil
+	if p == nil {
+		delete(s.paused, key)
+		return wasPaused, nil
+	}
+	s.paused[key] = true
+	return !wasPaused, nil
 }
 
 func (s *recordingStore) snapshot() ([]jobs.Beat, []jobs.Run) {

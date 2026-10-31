@@ -2,107 +2,57 @@ package pgstore
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"edumeal-api/pkg/jobs"
 )
 
-// The type values must match the CHECK on job_schedules.type.
-const (
-	typeInterval    = "interval"
-	typeDaily       = "daily"
-	typeMonthly     = "monthly"
-	typeWorkingDays = "working_days"
-)
-
-// SetSchedule leaves the zone column empty: an override is read in the zone of the job's default.
-func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, sched jobs.Schedule, by string) error {
-	actor, err := actorID(by)
-	if err != nil {
-		return err
+// SetSchedule stamps changed_at on the database clock; a second change replaces the first.
+func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, o *jobs.Override) (bool, error) {
+	if o == nil {
+		tag, err := s.pool.Exec(ctx, s.sql(`DELETE FROM {schema}.job_schedules WHERE job = $1`), string(key))
+		if err != nil {
+			return false, err
+		}
+		return tag.RowsAffected() > 0, nil
 	}
-	row, err := scheduleColumns(sched)
-	if err != nil {
-		return err
-	}
-	_, err = s.pool.Exec(ctx, s.sql(`
-		INSERT INTO {schema}.job_schedules (job, type, every_seconds, day, hour, minute, zone, changed_by, changed_at)
-		VALUES ($1, $2, $3, $4, $5, $6, '', $7, now())
-		ON CONFLICT (job) DO UPDATE SET type = $2, every_seconds = $3, day = $4, hour = $5, minute = $6,
-			zone = '', changed_by = $7, changed_at = now()`),
-		string(key), row.typ, row.every, row.day, row.hour, row.minute, actor)
-	return err
+	var inserted bool
+	err := s.pool.QueryRow(ctx, s.sql(`
+		INSERT INTO {schema}.job_schedules (job, change, changed_by, changed_at)
+		VALUES ($1, $2, $3, now())
+		ON CONFLICT (job) DO UPDATE SET change = $2, changed_by = $3, changed_at = now()
+		RETURNING xmax = 0`),
+		string(key), changeJSON(o.Change), actorOrNull(o.ChangedBy)).Scan(&inserted)
+	return inserted, err
 }
 
-// ResetSchedule reports whether there was an override to remove.
-func (s *Store) ResetSchedule(ctx context.Context, key jobs.Key) (bool, error) {
-	tag, err := s.pool.Exec(ctx, s.sql(`DELETE FROM {schema}.job_schedules WHERE job = $1`), string(key))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+// A row without a change was written by a release that stored a typed override instead; it is
+// skipped until the migration that backfills change runs.
+const selectSchedules = `SELECT job, change, changed_by, changed_at FROM {schema}.job_schedules WHERE change IS NOT NULL`
+
+// scheduleChange is the JSON of the change column: the admin's change, in whole seconds.
+type scheduleChange struct {
+	EverySeconds int `json:"every_seconds,omitempty"`
+	Day          int `json:"day,omitempty"`
+	Hour         int `json:"hour,omitempty"`
+	Minute       int `json:"minute,omitempty"`
 }
 
-// scheduleRow leaves nil the columns the type does not use, as the CHECK on job_schedules requires.
+func changeJSON(c jobs.ScheduleChange) scheduleChange {
+	return scheduleChange{EverySeconds: int(c.Every / time.Second), Day: c.Day, Hour: c.Hour, Minute: c.Minute}
+}
+
+func (c scheduleChange) change() jobs.ScheduleChange {
+	return jobs.ScheduleChange{Every: time.Duration(c.EverySeconds) * time.Second, Day: c.Day, Hour: c.Hour, Minute: c.Minute}
+}
+
 type scheduleRow struct {
-	typ                      string
-	every, day, hour, minute *int
+	Job       jobs.Key
+	Change    scheduleChange
+	ChangedBy *string
+	ChangedAt time.Time
 }
 
-func scheduleColumns(sched jobs.Schedule) (scheduleRow, error) {
-	switch v := sched.(type) {
-	case jobs.Interval:
-		seconds := int(v.Every / time.Second)
-		return scheduleRow{typ: typeInterval, every: &seconds}, nil
-	case jobs.Daily:
-		return scheduleRow{typ: typeDaily, hour: &v.Hour, minute: &v.Minute}, nil
-	case jobs.WorkingDays:
-		return scheduleRow{typ: typeWorkingDays, hour: &v.Hour, minute: &v.Minute}, nil
-	case jobs.Monthly:
-		return scheduleRow{typ: typeMonthly, day: &v.Day, hour: &v.Hour, minute: &v.Minute}, nil
-	default:
-		return scheduleRow{}, fmt.Errorf("pgstore: a %T schedule cannot be stored", sched)
-	}
-}
-
-// A row without a type was written by a release that did not store one; it is skipped until the
-// migration that backfills the type runs.
-func (s *Store) loadSchedules(ctx context.Context, into map[jobs.Key]jobs.Schedule) error {
-	rows, err := s.pool.Query(ctx, s.sql(`
-		SELECT job, type, coalesce(every_seconds, 0), coalesce(day, 0), coalesce(hour, 0), coalesce(minute, 0)
-		FROM {schema}.job_schedules
-		WHERE type IS NOT NULL`))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key jobs.Key
-		var typ string
-		var every, day, hour, minute int
-		if err := rows.Scan(&key, &typ, &every, &day, &hour, &minute); err != nil {
-			return err
-		}
-		if sched := scheduleOf(typ, every, day, hour, minute); sched != nil {
-			into[key] = sched
-		}
-	}
-	return rows.Err()
-}
-
-// scheduleOf is nil for a type this release does not know.
-func scheduleOf(typ string, everySeconds, day, hour, minute int) jobs.Schedule {
-	switch typ {
-	case typeInterval:
-		return jobs.Interval{Every: time.Duration(everySeconds) * time.Second}
-	case typeDaily:
-		return jobs.Daily{Hour: hour, Minute: minute}
-	case typeWorkingDays:
-		return jobs.WorkingDays{Hour: hour, Minute: minute}
-	case typeMonthly:
-		return jobs.Monthly{Day: day, Hour: hour, Minute: minute}
-	default:
-		return nil
-	}
+func (r scheduleRow) override() jobs.Override {
+	return jobs.Override{Change: r.Change.change(), ChangedBy: actorOf(r.ChangedBy), ChangedAt: r.ChangedAt}
 }

@@ -26,7 +26,7 @@ func (h Handle) Schedule() Schedule {
 	if h.settings == nil {
 		return h.def.Schedule
 	}
-	return h.settings.scheduleFor(h.def.Key, h.def.Schedule)
+	return h.settings.scheduleFor(h.def)
 }
 
 // Paused answers from memory, so it is cheap enough to ask every cycle.

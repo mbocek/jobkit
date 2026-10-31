@@ -134,7 +134,7 @@ func TestScheduler_SetScheduleStoresTheValidatedOverrideAndAppliesIt(t *testing.
 
 		require.NoError(t, err)
 		require.Equal(t, jobs.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, stored, "the zone stays the job's own")
-		require.Equal(t, stored, h.settings.ScheduleFor(testDaily, jobs.Daily{Hour: 4, Zone: berlinZone}))
+		require.Equal(t, stored, h.settings.ScheduleFor(testDefinition(testDaily)))
 		view := h.view(t, testDaily)
 		require.True(t, view.ScheduleOverridden)
 		require.Equal(t, stored, view.Schedule)
@@ -164,7 +164,7 @@ func TestScheduler_ResetScheduleReturnsTheJobToItsDefault(t *testing.T) {
 
 		require.NoError(t, err)
 		require.True(t, removed)
-		require.Equal(t, jobs.Interval{Every: time.Minute}, h.settings.ScheduleFor(testInterval, jobs.Interval{Every: time.Minute}))
+		require.Equal(t, testDefinition(testInterval).Schedule, h.settings.ScheduleFor(testDefinition(testInterval)))
 		require.False(t, h.view(t, testInterval).ScheduleOverridden)
 	})
 }

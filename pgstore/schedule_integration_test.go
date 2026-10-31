@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"edumeal-api/pkg/jobs"
@@ -20,47 +19,40 @@ func truncateSchedules(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestSchedule_OverrideRoundTripsThroughOverviewAndReset(t *testing.T) {
+func TestSetSchedule_StoresTheChangeAsJSONAnyReleaseCanRead(t *testing.T) {
 	truncateSchedules(t)
 	ctx := context.Background()
 	store := pgstore.New(pool, "")
 
-	require.NoError(t, store.SetSchedule(ctx, keyNotificationScheduler, jobs.Monthly{Day: 5, Hour: 2, Minute: 30}, uuid.NewString()))
-	require.NoError(t, store.SetSchedule(ctx, keyGeocoder, jobs.Interval{Every: time.Minute}, ""))
+	_, err := store.SetSchedule(ctx, keyNotificationScheduler, &jobs.Override{Change: jobs.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, ChangedBy: "admin@example.com"})
+	require.NoError(t, err)
+	_, err = store.SetSchedule(ctx, keyGeocoder, &jobs.Override{Change: jobs.ScheduleChange{Every: 90 * time.Second}})
+	require.NoError(t, err)
 
-	ov, err := store.Overview(ctx, 10)
-	require.NoError(t, err)
-	require.Equal(t, jobs.Monthly{Day: 5, Hour: 2, Minute: 30}, ov.Schedules[keyNotificationScheduler])
-	require.Equal(t, jobs.Interval{Every: time.Minute}, ov.Schedules[keyGeocoder])
+	var monthly, interval string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT change::text FROM platform.job_schedules WHERE job = $1`, string(keyNotificationScheduler)).Scan(&monthly))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT change::text FROM platform.job_schedules WHERE job = $1`, string(keyGeocoder)).Scan(&interval))
+	require.JSONEq(t, `{"day": 5, "hour": 2, "minute": 30}`, monthly)
+	require.JSONEq(t, `{"every_seconds": 90}`, interval)
 
-	removed, err := store.ResetSchedule(ctx, keyGeocoder)
+	snap, err := store.Snapshot(ctx, 10)
 	require.NoError(t, err)
-	require.True(t, removed)
-	removed, err = store.ResetSchedule(ctx, keyGeocoder)
-	require.NoError(t, err)
-	require.False(t, removed)
-
-	ov, err = store.Overview(ctx, 10)
-	require.NoError(t, err)
-	require.NotContains(t, ov.Schedules, keyGeocoder)
+	require.Equal(t, jobs.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, snap.Schedules[keyNotificationScheduler].Change)
+	require.Equal(t, "admin@example.com", snap.Schedules[keyNotificationScheduler].ChangedBy)
+	require.WithinDuration(t, databaseNow(t), snap.Schedules[keyNotificationScheduler].ChangedAt, 5*time.Second)
+	require.Equal(t, jobs.ScheduleChange{Every: 90 * time.Second}, snap.Schedules[keyGeocoder].Change)
 }
 
-func TestSchedule_TableRefusesColumnsThatDoNotFitTheType(t *testing.T) {
+// A row migration 227 backfilled from the typed columns carries the keys the backfill writes, zero
+// values included; the store must read it like one of its own.
+func TestSetSchedule_ReadsABackfilledRow(t *testing.T) {
 	truncateSchedules(t)
-	_, err := pool.Exec(context.Background(),
-		`INSERT INTO platform.job_schedules (job, type, hour, minute) VALUES ('geocoder', 'interval', 3, 0)`)
-	require.ErrorContains(t, err, "job_schedules_columns_fit_type")
-}
-
-// Releases before the typed schedule stored the zone of the job's default beside an override.
-func TestSchedule_ZoneOfAnOlderReleaseIsNotReadBack(t *testing.T) {
-	truncateSchedules(t)
-	_, err := pool.Exec(context.Background(),
-		`INSERT INTO platform.job_schedules (job, type, hour, minute, zone) VALUES ('whats_new_digest', 'daily', 6, 15, 'Europe/Prague')`)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO platform.job_schedules (job, change) VALUES ($1, '{"hour": 0, "minute": 15}')`, string(keyEmailAuditCleanup))
 	require.NoError(t, err)
 
-	got, err := pgstore.New(pool, "").Settings(context.Background())
+	settings, err := pgstore.New(pool, "").Settings(ctx)
 
 	require.NoError(t, err)
-	require.Equal(t, jobs.Daily{Hour: 6, Minute: 15}, got.Schedules["whats_new_digest"])
+	require.Equal(t, jobs.ScheduleChange{Minute: 15}, settings.Schedules[keyEmailAuditCleanup])
 }

@@ -25,9 +25,9 @@ func newMemRecorder() (*jobs.Recorder, *memstore.Store) {
 	return jobs.NewRecorder(store, "api-test", slog.New(slog.DiscardHandler)), store
 }
 
-func memOverview(t *testing.T, store jobs.Store) jobs.Overview {
+func memOverview(t *testing.T, store jobs.Store) jobs.Snapshot {
 	t.Helper()
-	ov, err := store.Overview(context.Background(), 10)
+	ov, err := store.Snapshot(context.Background(), 10)
 	require.NoError(t, err)
 	return ov
 }

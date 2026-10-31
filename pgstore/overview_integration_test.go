@@ -46,9 +46,9 @@ func databaseNow(t *testing.T) time.Time {
 	return now
 }
 
-func overview(t *testing.T) jobs.Overview {
+func overview(t *testing.T) jobs.Snapshot {
 	t.Helper()
-	ov, err := pgstore.New(pool, "").Overview(context.Background(), 10)
+	ov, err := pgstore.New(pool, "").Snapshot(context.Background(), 10)
 	require.NoError(t, err)
 	return ov
 }

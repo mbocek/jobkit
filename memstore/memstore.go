@@ -19,7 +19,7 @@ type Store struct {
 	runs      map[jobs.Key][]jobs.Run // oldest first
 	nextID    int64
 	pauses    map[jobs.Key]jobs.Pause
-	schedules map[jobs.Key]jobs.Schedule
+	schedules map[jobs.Key]jobs.Override
 }
 
 func New() *Store {
@@ -27,7 +27,7 @@ func New() *Store {
 		statuses:  map[jobs.Key]jobs.Status{},
 		runs:      map[jobs.Key][]jobs.Run{},
 		pauses:    map[jobs.Key]jobs.Pause{},
-		schedules: map[jobs.Key]jobs.Schedule{},
+		schedules: map[jobs.Key]jobs.Override{},
 	}
 }
 
@@ -103,15 +103,15 @@ func (s *Store) LastRunAt(_ context.Context, key jobs.Key) (time.Time, error) {
 	return latest, nil
 }
 
-func (s *Store) Overview(_ context.Context, runsPerJob int) (jobs.Overview, error) {
+func (s *Store) Snapshot(_ context.Context, runsPerJob int) (jobs.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	overview := jobs.Overview{
+	snapshot := jobs.Snapshot{
 		Statuses:  maps.Clone(s.statuses),
 		Runs:      make(map[jobs.Key][]jobs.Run, len(s.runs)),
 		Leases:    map[jobs.Key]jobs.Lease{},
 		Pauses:    maps.Clone(s.pauses),
-		Schedules: s.schedulesLocked(),
+		Schedules: maps.Clone(s.schedules),
 	}
 	for key, runs := range s.runs {
 		newestFirst := slices.Clone(runs)
@@ -125,25 +125,22 @@ func (s *Store) Overview(_ context.Context, runsPerJob int) (jobs.Overview, erro
 			newestFirst = newestFirst[:max(runsPerJob, 0)]
 		}
 		if len(newestFirst) > 0 {
-			overview.Runs[key] = newestFirst
+			snapshot.Runs[key] = newestFirst
 		}
 	}
-	return overview, nil
+	return snapshot, nil
 }
 
-func (s *Store) Pause(_ context.Context, key jobs.Key, reason, by string) error {
+func (s *Store) SetPause(_ context.Context, key jobs.Key, p *jobs.Pause) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pauses[key] = jobs.Pause{Reason: reason, PausedBy: by, PausedAt: time.Now()}
-	return nil
-}
-
-func (s *Store) Resume(_ context.Context, key jobs.Key) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, existed := s.pauses[key]
-	delete(s.pauses, key)
-	return existed, nil
+	_, wasPaused := s.pauses[key]
+	if p == nil {
+		delete(s.pauses, key)
+		return wasPaused, nil
+	}
+	s.pauses[key] = jobs.Pause{Reason: p.Reason, PausedBy: p.PausedBy, PausedAt: time.Now()}
+	return !wasPaused, nil
 }
 
 func (s *Store) Settings(_ context.Context) (jobs.Settings, error) {
@@ -153,24 +150,21 @@ func (s *Store) Settings(_ context.Context) (jobs.Settings, error) {
 	for key := range s.pauses {
 		paused[key] = true
 	}
-	return jobs.Settings{Paused: paused, Schedules: s.schedulesLocked()}, nil
+	schedules := make(map[jobs.Key]jobs.ScheduleChange, len(s.schedules))
+	for key, o := range s.schedules {
+		schedules[key] = o.Change
+	}
+	return jobs.Settings{Paused: paused, Schedules: schedules}, nil
 }
 
-func (s *Store) SetSchedule(_ context.Context, key jobs.Key, schedule jobs.Schedule, _ string) error {
+func (s *Store) SetSchedule(_ context.Context, key jobs.Key, o *jobs.Override) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.schedules[key] = schedule
-	return nil
-}
-
-func (s *Store) ResetSchedule(_ context.Context, key jobs.Key) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, existed := s.schedules[key]
-	delete(s.schedules, key)
-	return existed, nil
-}
-
-func (s *Store) schedulesLocked() map[jobs.Key]jobs.Schedule {
-	return maps.Clone(s.schedules)
+	_, wasOverridden := s.schedules[key]
+	if o == nil {
+		delete(s.schedules, key)
+		return wasOverridden, nil
+	}
+	s.schedules[key] = jobs.Override{Change: o.Change, ChangedBy: o.ChangedBy, ChangedAt: time.Now()}
+	return !wasOverridden, nil
 }

@@ -29,27 +29,19 @@ CREATE TABLE IF NOT EXISTS {schema}.job_runs (
 
 CREATE INDEX IF NOT EXISTS idx_job_runs_job_started ON {schema}.job_runs (job, started_at DESC);
 
+-- paused_by and changed_by are whatever the application calls its users; nothing here reads them.
 CREATE TABLE IF NOT EXISTS {schema}.job_pauses (
     job       TEXT PRIMARY KEY,
     reason    TEXT NOT NULL CHECK (btrim(reason) <> ''),
-    paused_by UUID,
+    paused_by TEXT,
     paused_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- change is the admin's edit as pgstore/schedule.go writes it; the core re-applies it to the
+-- job's current default, so the store needs no schedule types.
 CREATE TABLE IF NOT EXISTS {schema}.job_schedules (
-    job           TEXT PRIMARY KEY,
-    -- Values must match the type constants in pgstore/schedule.go.
-    type          TEXT NOT NULL CHECK (type IN ('interval', 'daily', 'working_days', 'monthly')),
-    every_seconds INT CHECK (every_seconds > 0),
-    day           SMALLINT CHECK (day BETWEEN 1 AND 28),
-    hour          SMALLINT CHECK (hour BETWEEN 0 AND 23),
-    minute        SMALLINT CHECK (minute BETWEEN 0 AND 59),
-    zone          TEXT NOT NULL DEFAULT '',
-    changed_by    UUID,
-    changed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT job_schedules_columns_fit_type CHECK (CASE type
-        WHEN 'interval' THEN every_seconds IS NOT NULL AND day IS NULL AND hour IS NULL AND minute IS NULL
-        WHEN 'monthly' THEN every_seconds IS NULL AND day IS NOT NULL AND hour IS NOT NULL AND minute IS NOT NULL
-        ELSE every_seconds IS NULL AND day IS NULL AND hour IS NOT NULL AND minute IS NOT NULL
-    END)
+    job        TEXT PRIMARY KEY,
+    change     JSONB NOT NULL,
+    changed_by TEXT,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

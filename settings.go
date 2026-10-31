@@ -21,11 +21,11 @@ const (
 // reader holding it needs no lock.
 type settings struct {
 	paused    map[Key]bool
-	schedules map[Key]Schedule
+	schedules map[Key]ScheduleChange
 	replaced  chan struct{} // closed when a newer snapshot takes this one's place
 }
 
-func newSettings(paused map[Key]bool, schedules map[Key]Schedule) *settings {
+func newSettings(paused map[Key]bool, schedules map[Key]ScheduleChange) *settings {
 	return &settings{paused: paused, schedules: schedules, replaced: make(chan struct{})}
 }
 
@@ -49,12 +49,14 @@ func (c *settingsCache) paused(key Key) bool {
 	return c.current.Load().paused[key]
 }
 
-// scheduleFor is the admin's override for key, or def when there is none.
-func (c *settingsCache) scheduleFor(key Key, def Schedule) Schedule {
-	if s, ok := overrideOf(def, c.current.Load().schedules[key]); ok {
-		return s
+// scheduleFor is the schedule in force for def: the admin's override, or def's own.
+func (c *settingsCache) scheduleFor(def Definition) Schedule {
+	if change, ok := c.current.Load().schedules[def.Key]; ok {
+		if s, ok := overrideOf(def, change); ok {
+			return s
+		}
 	}
-	return def
+	return def.Schedule
 }
 
 // changes is closed by the next change of a pause or a schedule.
@@ -77,19 +79,23 @@ func (c *settingsCache) setPaused(key Key, paused bool) {
 	c.replaceLocked(newSettings(next, current.schedules))
 }
 
-// setSchedule applies a schedule override on this replica at once; nil returns the job to its
-// default.
-func (c *settingsCache) setSchedule(key Key, s Schedule) {
+// setSchedule applies a schedule override on this replica at once.
+func (c *settingsCache) setSchedule(key Key, change ScheduleChange) {
+	c.replaceSchedules(func(next map[Key]ScheduleChange) { next[key] = change })
+}
+
+// resetSchedule returns the job to its default on this replica at once.
+func (c *settingsCache) resetSchedule(key Key) {
+	c.replaceSchedules(func(next map[Key]ScheduleChange) { delete(next, key) })
+}
+
+func (c *settingsCache) replaceSchedules(edit func(next map[Key]ScheduleChange)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	current := c.current.Load()
-	next := make(map[Key]Schedule, len(current.schedules)+1)
+	next := make(map[Key]ScheduleChange, len(current.schedules)+1)
 	maps.Copy(next, current.schedules)
-	if s != nil {
-		next[key] = s
-	} else {
-		delete(next, key)
-	}
+	edit(next)
 	c.replaceLocked(newSettings(current.paused, next))
 }
 

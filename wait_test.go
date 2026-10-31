@@ -38,13 +38,13 @@ func (nopStore) WriteBeat(context.Context, jobs.Beat) error              { retur
 func (nopStore) WriteRun(context.Context, jobs.Run, time.Duration) error { return nil }
 func (nopStore) LastRunAt(context.Context, jobs.Key) (time.Time, error)  { return time.Time{}, nil }
 func (nopStore) Settings(context.Context) (jobs.Settings, error) {
-	return jobs.Settings{Paused: map[jobs.Key]bool{}, Schedules: map[jobs.Key]jobs.Schedule{}}, nil
+	return jobs.Settings{Paused: map[jobs.Key]bool{}, Schedules: map[jobs.Key]jobs.ScheduleChange{}}, nil
 }
-func (nopStore) Overview(context.Context, int) (jobs.Overview, error)               { return jobs.Overview{}, nil }
-func (nopStore) Pause(context.Context, jobs.Key, string, string) error              { return nil }
-func (nopStore) Resume(context.Context, jobs.Key) (bool, error)                     { return false, nil }
-func (nopStore) SetSchedule(context.Context, jobs.Key, jobs.Schedule, string) error { return nil }
-func (nopStore) ResetSchedule(context.Context, jobs.Key) (bool, error)              { return false, nil }
+func (nopStore) Snapshot(context.Context, int) (jobs.Snapshot, error)          { return jobs.Snapshot{}, nil }
+func (nopStore) SetPause(context.Context, jobs.Key, *jobs.Pause) (bool, error) { return false, nil }
+func (nopStore) SetSchedule(context.Context, jobs.Key, *jobs.Override) (bool, error) {
+	return false, nil
+}
 
 var _ jobs.Store = nopStore{}
 
@@ -64,7 +64,7 @@ func mustLoadLocation(name string) *time.Location {
 func berlin(*testing.T) *time.Location { return berlinZone }
 
 func dailyHandle(settings *jobs.SettingsCache) jobs.Handle {
-	return jobs.NewHandle(jobs.Definition{Key: testDaily, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}}, nil, settings)
+	return jobs.NewHandle(jobs.Definition{Key: testDaily, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, Editable: true}, nil, settings)
 }
 
 func TestWaitForOccurrence_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
@@ -98,8 +98,7 @@ func TestWaitForOccurrence_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 			fired <- at
 		}()
 		synctest.Wait()
-		earlier := jobs.Daily{Hour: 1, Minute: 1, Zone: berlinZone}
-		settings.SetSchedule(testDaily, earlier)
+		settings.SetSchedule(testDaily, jobs.ScheduleChange{Hour: 1, Minute: 1})
 		time.Sleep(time.Minute)
 
 		require.WithinDuration(t, time.Date(2026, 10, 29, 1, 1, 0, 0, loc), received(t, fired), 0)

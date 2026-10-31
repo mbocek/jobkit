@@ -30,7 +30,7 @@ func (s *Scheduler) Pause(ctx context.Context, key Key, reason, by string) (stri
 	if err != nil {
 		return "", err
 	}
-	if err := s.store.Pause(ctx, key, reason, by); err != nil {
+	if _, err := s.store.SetPause(ctx, key, &Pause{Reason: reason, PausedBy: by}); err != nil {
 		return "", err
 	}
 	s.settings.setPaused(key, true)
@@ -42,7 +42,7 @@ func (s *Scheduler) Resume(ctx context.Context, key Key) (bool, error) {
 	if _, ok := s.reg.definitionOf(key); !ok {
 		return false, ErrUnknownJob
 	}
-	wasPaused, err := s.store.Resume(ctx, key)
+	wasPaused, err := s.store.SetPause(ctx, key, nil)
 	if err != nil {
 		return false, err
 	}
@@ -61,11 +61,10 @@ func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in ScheduleChange,
 	if err != nil {
 		return nil, err
 	}
-	stored := inZone(sched, nil)
-	if err := s.store.SetSchedule(ctx, key, stored, by); err != nil {
+	if _, err := s.store.SetSchedule(ctx, key, &Override{Change: in, ChangedBy: by}); err != nil {
 		return nil, err
 	}
-	s.settings.setSchedule(key, stored)
+	s.settings.setSchedule(key, in)
 	return sched, nil
 }
 
@@ -74,17 +73,17 @@ func (s *Scheduler) ResetSchedule(ctx context.Context, key Key) (bool, error) {
 	if _, ok := s.reg.definitionOf(key); !ok {
 		return false, ErrUnknownJob
 	}
-	removed, err := s.store.ResetSchedule(ctx, key)
+	removed, err := s.store.SetSchedule(ctx, key, nil)
 	if err != nil {
 		return false, err
 	}
-	s.settings.setSchedule(key, nil)
+	s.settings.resetSchedule(key)
 	return removed, nil
 }
 
 // Overview lists every job of the catalog in its order, started or not.
 func (s *Scheduler) Overview(ctx context.Context, runsPerJob int) ([]JobView, error) {
-	overview, err := s.store.Overview(ctx, runsPerJob)
+	snapshot, err := s.store.Snapshot(ctx, runsPerJob)
 	if err != nil {
 		return nil, err
 	}
@@ -92,32 +91,34 @@ func (s *Scheduler) Overview(ctx context.Context, runsPerJob int) ([]JobView, er
 	registered := s.reg.jobs()
 	views := make([]JobView, 0, len(registered))
 	for _, job := range registered {
-		views = append(views, viewOf(job, overview, now))
+		views = append(views, viewOf(job, snapshot, now))
 	}
 	return views, nil
 }
 
-func viewOf(job registeredJob, overview Overview, now time.Time) JobView {
+func viewOf(job registeredJob, snapshot Snapshot, now time.Time) JobView {
 	def := job.Definition
 	view := JobView{
 		Definition: def,
 		Started:    job.Started,
 		Schedule:   def.Schedule,
 		MaxSilence: def.MaxSilence,
-		Runs:       overview.Runs[def.Key],
+		Runs:       snapshot.Runs[def.Key],
 	}
-	if override, ok := overrideOf(def.Schedule, overview.Schedules[def.Key]); ok {
-		view.Schedule = override
-		view.ScheduleOverridden = true
-		view.MaxSilence = maxSilenceFor(def, override)
+	if o, ok := snapshot.Schedules[def.Key]; ok {
+		if override, ok := overrideOf(def, o.Change); ok {
+			view.Schedule = override
+			view.ScheduleOverridden = true
+			view.MaxSilence = maxSilenceFor(def, override)
+		}
 	}
-	if status, ok := overview.Statuses[def.Key]; ok {
+	if status, ok := snapshot.Statuses[def.Key]; ok {
 		view.Status = &status
 	}
-	if lease, ok := overview.Leases[def.Key]; ok {
+	if lease, ok := snapshot.Leases[def.Key]; ok {
 		view.Lease = &lease
 	}
-	if pause, ok := overview.Pauses[def.Key]; ok {
+	if pause, ok := snapshot.Pauses[def.Key]; ok {
 		view.Pause = &pause
 	}
 	view.Health = healthOfView(view, now)

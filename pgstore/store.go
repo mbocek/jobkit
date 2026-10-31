@@ -108,90 +108,105 @@ func (s *Store) LastRunAt(ctx context.Context, key jobs.Key) (time.Time, error) 
 	return *last, nil
 }
 
-func (s *Store) Overview(ctx context.Context, runsPerJob int) (jobs.Overview, error) {
-	ov := jobs.Overview{
-		Statuses:  map[jobs.Key]jobs.Status{},
-		Runs:      map[jobs.Key][]jobs.Run{},
-		Leases:    map[jobs.Key]jobs.Lease{},
-		Pauses:    map[jobs.Key]jobs.Pause{},
-		Schedules: map[jobs.Key]jobs.Schedule{},
-	}
-	if err := s.loadStatuses(ctx, ov.Statuses); err != nil {
-		return jobs.Overview{}, err
-	}
-	if err := s.loadRuns(ctx, runsPerJob, ov.Runs); err != nil {
-		return jobs.Overview{}, err
-	}
-	if err := s.loadLeases(ctx, ov.Leases); err != nil {
-		return jobs.Overview{}, err
-	}
-	if err := s.loadPauses(ctx, ov.Pauses); err != nil {
-		return jobs.Overview{}, err
-	}
-	if err := s.loadSchedules(ctx, ov.Schedules); err != nil {
-		return jobs.Overview{}, err
-	}
-	return ov, nil
-}
-
-func (s *Store) loadStatuses(ctx context.Context, into map[jobs.Key]jobs.Status) error {
-	rows, err := s.pool.Query(ctx, s.sql(`
+// The column lists below follow the field order of the struct each row is scanned into.
+const (
+	selectStatuses = `
 		SELECT job, last_beat_at, last_ok_at, last_error_at, last_error, last_host
-		FROM {schema}.job_status`))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var st jobs.Status
-		if err := rows.Scan(&st.Job, &st.LastBeatAt, &st.LastOKAt, &st.LastErrorAt, &st.LastError, &st.LastHost); err != nil {
-			return err
-		}
-		into[st.Job] = st
-	}
-	return rows.Err()
-}
-
-func (s *Store) loadRuns(ctx context.Context, runsPerJob int, into map[jobs.Key][]jobs.Run) error {
-	rows, err := s.pool.Query(ctx, s.sql(`
+		FROM {schema}.job_status`
+	selectNewestRuns = `
 		SELECT id, job, started_at, finished_at, status, items, error, host
 		FROM (
 			SELECT *, row_number() OVER (PARTITION BY job ORDER BY started_at DESC, id DESC) rn
 			FROM {schema}.job_runs
 		) x
 		WHERE rn <= $1
-		ORDER BY job, started_at DESC, id DESC`), runsPerJob)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	return collectRuns(rows, into)
+		ORDER BY job, started_at DESC, id DESC`
+	selectLeases = `SELECT job, expires_at, expires_at > now() FROM {schema}.leader_leases`
+)
+
+type leaseRow struct {
+	Job       jobs.Key
+	ExpiresAt time.Time
+	Held      bool
 }
 
-func collectRuns(rows pgx.Rows, into map[jobs.Key][]jobs.Run) error {
-	for rows.Next() {
-		var run jobs.Run
-		if err := rows.Scan(&run.ID, &run.Job, &run.StartedAt, &run.FinishedAt, &run.Status, &run.Items, &run.Error, &run.Host); err != nil {
-			return err
-		}
-		into[run.Job] = append(into[run.Job], run)
+// Snapshot reads its five tables in one round trip.
+func (s *Store) Snapshot(ctx context.Context, runsPerJob int) (jobs.Snapshot, error) {
+	var snap jobs.Snapshot
+	batch := &pgx.Batch{}
+	batch.Queue(s.sql(selectStatuses)).Query(func(rows pgx.Rows) (err error) {
+		snap.Statuses, err = collectByJob(rows, pgx.RowToStructByPos[jobs.Status],
+			func(st jobs.Status) (jobs.Key, jobs.Status) { return st.Job, st })
+		return err
+	})
+	batch.Queue(s.sql(selectNewestRuns), runsPerJob).Query(func(rows pgx.Rows) (err error) {
+		snap.Runs, err = groupByJob(rows)
+		return err
+	})
+	batch.Queue(s.sql(selectLeases)).Query(func(rows pgx.Rows) (err error) {
+		snap.Leases, err = collectByJob(rows, pgx.RowToStructByPos[leaseRow],
+			func(r leaseRow) (jobs.Key, jobs.Lease) {
+				return r.Job, jobs.Lease{ExpiresAt: r.ExpiresAt, Held: r.Held}
+			})
+		return err
+	})
+	batch.Queue(s.sql(selectPauses)).Query(func(rows pgx.Rows) (err error) {
+		snap.Pauses, err = collectByJob(rows, pgx.RowToStructByPos[pauseRow],
+			func(r pauseRow) (jobs.Key, jobs.Pause) { return r.Job, r.pause() })
+		return err
+	})
+	batch.Queue(s.sql(selectSchedules)).Query(func(rows pgx.Rows) (err error) {
+		snap.Schedules, err = collectByJob(rows, pgx.RowToStructByPos[scheduleRow],
+			func(r scheduleRow) (jobs.Key, jobs.Override) { return r.Job, r.override() })
+		return err
+	})
+	if err := s.pool.SendBatch(ctx, batch).Close(); err != nil {
+		return jobs.Snapshot{}, err
 	}
-	return rows.Err()
+	return snap, nil
 }
 
-func (s *Store) loadLeases(ctx context.Context, into map[jobs.Key]jobs.Lease) error {
-	rows, err := s.pool.Query(ctx, s.sql(`SELECT job, expires_at, expires_at > now() FROM {schema}.leader_leases`))
-	if err != nil {
+func (s *Store) Settings(ctx context.Context) (jobs.Settings, error) {
+	var settings jobs.Settings
+	batch := &pgx.Batch{}
+	batch.Queue(s.sql(`SELECT job FROM {schema}.job_pauses`)).Query(func(rows pgx.Rows) (err error) {
+		settings.Paused, err = collectByJob(rows, pgx.RowTo[jobs.Key],
+			func(key jobs.Key) (jobs.Key, bool) { return key, true })
 		return err
+	})
+	batch.Queue(s.sql(selectSchedules)).Query(func(rows pgx.Rows) (err error) {
+		settings.Schedules, err = collectByJob(rows, pgx.RowToStructByPos[scheduleRow],
+			func(r scheduleRow) (jobs.Key, jobs.ScheduleChange) { return r.Job, r.Change.change() })
+		return err
+	})
+	if err := s.pool.SendBatch(ctx, batch).Close(); err != nil {
+		return jobs.Settings{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var job jobs.Key
-		var lease jobs.Lease
-		if err := rows.Scan(&job, &lease.ExpiresAt, &lease.Held); err != nil {
-			return err
-		}
-		into[job] = lease
+	return settings, nil
+}
+
+// collectByJob keys a map by what entry makes of each scanned row.
+func collectByJob[R, V any](rows pgx.Rows, scan pgx.RowToFunc[R], entry func(R) (jobs.Key, V)) (map[jobs.Key]V, error) {
+	scanned, err := pgx.CollectRows(rows, scan)
+	if err != nil {
+		return nil, err
 	}
-	return rows.Err()
+	out := make(map[jobs.Key]V, len(scanned))
+	for _, r := range scanned {
+		key, v := entry(r)
+		out[key] = v
+	}
+	return out, nil
+}
+
+func groupByJob(rows pgx.Rows) (map[jobs.Key][]jobs.Run, error) {
+	runs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[jobs.Run])
+	if err != nil {
+		return nil, err
+	}
+	out := map[jobs.Key][]jobs.Run{}
+	for _, run := range runs {
+		out[run.Job] = append(out[run.Job], run)
+	}
+	return out, nil
 }
