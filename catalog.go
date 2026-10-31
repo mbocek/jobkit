@@ -28,8 +28,17 @@ type Calendar interface {
 	Next(t time.Time) time.Time
 }
 
+// Editable is a schedule an admin can change; Edit reads the fields of change its own type has.
+type Editable interface {
+	Schedule
+	Edit(change ScheduleChange) (Schedule, error)
+}
+
+// Interval runs every Every. Min, Max and Step bound an admin's override: a zero Max is unbounded,
+// a zero Step accepts any whole second. An override carries only Every.
 type Interval struct {
-	Every time.Duration
+	Every          time.Duration
+	Min, Max, Step time.Duration
 }
 
 // Daily, Monthly and WorkingDays read their hour in Zone; a nil Zone is UTC.
@@ -75,12 +84,8 @@ type Definition struct {
 	LeaderElected bool
 	Schedule      Schedule
 	MaxSilence    time.Duration
-	// Editable lets an admin override Schedule; MinEvery/MaxEvery bound an interval override and
-	// a non-zero EveryStep is the only granularity it honours.
-	Editable  bool
-	MinEvery  time.Duration
-	MaxEvery  time.Duration
-	EveryStep time.Duration
+	// Editable lets an admin override Schedule, which must then be an Editable schedule.
+	Editable bool
 
 	// fixedSilence keeps MaxSilence when the interval grows: the runner beats on its own clock.
 	fixedSilence bool

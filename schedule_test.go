@@ -73,3 +73,35 @@ func TestNextOccurrence_LateWakeKeepsTheOccurrenceItWokeFor(t *testing.T) {
 	next := jobs.NextOccurrence(s, time.Date(2026, 10, 30, 0, 0, 30, 0, loc), occurrence)
 	require.Equal(t, time.Date(2026, 10, 30, 23, 59, 0, 0, loc), next)
 }
+
+func TestIntervalEdit_KeepsTheOverrideInsideItsBounds(t *testing.T) {
+	bounded := jobs.Interval{Every: time.Hour, Min: 10 * time.Minute, Max: 24 * time.Hour, Step: 10 * time.Minute}
+	unbounded := jobs.Interval{Every: time.Hour}
+
+	for _, tc := range []struct {
+		name  string
+		def   jobs.Interval
+		every time.Duration
+		valid bool
+	}{
+		{"within bounds on the step", bounded, 30 * time.Minute, true},
+		{"at the minimum", bounded, 10 * time.Minute, true},
+		{"at the maximum", bounded, 24 * time.Hour, true},
+		{"below the minimum", bounded, 5 * time.Minute, false},
+		{"above the maximum", bounded, 25 * time.Hour, false},
+		{"off the step", bounded, 15 * time.Minute, false},
+		{"zero never passes", unbounded, 0, false},
+		{"negative never passes", unbounded, -time.Minute, false},
+		{"no maximum accepts a week", unbounded, 7 * 24 * time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.def.Edit(jobs.ScheduleChange{Every: tc.every})
+			if !tc.valid {
+				require.ErrorIs(t, err, jobs.ErrScheduleInvalid)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, jobs.Interval{Every: tc.every}, got, "an override carries only Every")
+		})
+	}
+}

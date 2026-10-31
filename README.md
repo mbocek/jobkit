@@ -58,9 +58,10 @@ A `Definition` is the job as the application knows it, whether or not this proce
   for itself what is due; it runs as `Polled`.
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
-- `Editable` lets an admin override the schedule. `MinEvery`, `MaxEvery` and `EveryStep` bound an
-  interval override; a calendar override keeps the zone of the default. Only `Interval`, `Daily`,
-  `Monthly` and `WorkingDays` are editable; a cron schedule is not.
+- `Editable` lets an admin override the schedule, which must then implement `jobs.Editable`:
+  `Interval`, `Daily`, `Monthly` and `WorkingDays` do, a cron schedule does not. An `Interval`'s
+  `Min`, `Max` and `Step` bound its override (zero `Max` is unbounded, zero `Step` any whole
+  second); a calendar override keeps the zone of the default.
 
 When an admin lengthens the interval of a `Periodic` job, its budget grows in proportion: a job set
 to beat ten times less often may also stay silent ten times longer. A `Polled` job keeps its budget,
@@ -181,7 +182,9 @@ for a runner that beats on its own clock, as `Polled` does.
 
 **A calendar.** Implement `jobs.Calendar`: `String()` and `Next(t)`, the first occurrence strictly
 after `t`, zero when there is none. `Periodic` fires it at each occurrence. Keep it comparable
-(no slices or maps inside), since schedules are compared with `==`. `jobs/cron` is one.
+(no slices or maps inside), since schedules are compared with `==`. `jobs/cron` is one. A schedule
+an admin may change also implements `jobs.Editable`: `Edit(change)` returns the override of its own
+type, or `ErrScheduleInvalid`.
 
 **A store.** Implement `jobs.Store` and run the contract against it:
 

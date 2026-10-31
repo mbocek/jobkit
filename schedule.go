@@ -40,43 +40,41 @@ func intervalOf(s Schedule) time.Duration {
 // validateSchedule returns the override as it is stored: the job's own type, calendar times in the
 // zone of the job's default schedule.
 func validateSchedule(def Definition, in ScheduleChange) (Schedule, error) {
-	if !def.Editable {
+	e, ok := def.Schedule.(Editable)
+	if !def.Editable || !ok {
 		return nil, ErrScheduleNotEditable
 	}
-	switch d := def.Schedule.(type) {
-	case Interval:
-		if in.Every < def.MinEvery || in.Every > def.MaxEvery || (def.EveryStep > 0 && in.Every%def.EveryStep != 0) {
-			return nil, ErrScheduleInvalid
-		}
-		return Interval{Every: in.Every}, nil
-	case Daily:
-		if !validClock(in.Hour, in.Minute) {
-			return nil, ErrScheduleInvalid
-		}
-		return Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
-	case WorkingDays:
-		if !validClock(in.Hour, in.Minute) {
-			return nil, ErrScheduleInvalid
-		}
-		return WorkingDays{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
-	case Monthly:
-		if !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {
-			return nil, ErrScheduleInvalid
-		}
-		return Monthly{Day: in.Day, Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
-	default:
-		return nil, ErrScheduleNotEditable
-	}
+	return e.Edit(in)
 }
 
-// editable is whether validateSchedule can take an admin's change to a schedule like s.
-func editable(s Schedule) bool {
-	switch s.(type) {
-	case Interval, Daily, WorkingDays, Monthly:
-		return true
-	default:
-		return false
+func (i Interval) Edit(in ScheduleChange) (Schedule, error) {
+	every := in.Every
+	if every <= 0 || every < i.Min || (i.Max > 0 && every > i.Max) || (i.Step > 0 && every%i.Step != 0) {
+		return nil, ErrScheduleInvalid
 	}
+	return Interval{Every: every}, nil
+}
+
+func (d Daily) Edit(in ScheduleChange) (Schedule, error) {
+	if !validClock(in.Hour, in.Minute) {
+		return nil, ErrScheduleInvalid
+	}
+	return Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
+}
+
+func (w WorkingDays) Edit(in ScheduleChange) (Schedule, error) {
+	if !validClock(in.Hour, in.Minute) {
+		return nil, ErrScheduleInvalid
+	}
+	return WorkingDays{Hour: in.Hour, Minute: in.Minute, Zone: w.Zone}, nil
+}
+
+// Edit takes a day up to the 28th, so the schedule fires in every month.
+func (m Monthly) Edit(in ScheduleChange) (Schedule, error) {
+	if !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {
+		return nil, ErrScheduleInvalid
+	}
+	return Monthly{Day: in.Day, Hour: in.Hour, Minute: in.Minute, Zone: m.Zone}, nil
 }
 
 func validClock(hour, minute int) bool {

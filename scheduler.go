@@ -64,7 +64,7 @@ type scheduledJob struct {
 // wiring bug caught at startup.
 func New(cfg Config) *Scheduler {
 	for _, def := range cfg.Catalog {
-		if def.Editable && !editable(def.Schedule) {
+		if _, ok := def.Schedule.(Editable); def.Editable && !ok {
 			panic(fmt.Sprintf("jobs: %q is Editable, but a %T schedule cannot be edited", def.Key, def.Schedule))
 		}
 	}

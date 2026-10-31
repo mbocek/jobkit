@@ -18,8 +18,7 @@ const (
 func testDefinitions() []jobs.Definition {
 	return []jobs.Definition{
 		{Key: testDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour, Editable: true},
-		{Key: testInterval, Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: time.Minute}, MaxSilence: 5 * time.Minute,
-			Editable: true, MinEvery: 10 * time.Second, MaxEvery: time.Hour},
+		{Key: testInterval, Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: time.Minute, Min: 10 * time.Second, Max: time.Hour}, MaxSilence: 5 * time.Minute, Editable: true},
 	}
 }
 
