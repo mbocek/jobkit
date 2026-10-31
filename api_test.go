@@ -28,6 +28,7 @@ var publicAPI = []string{
 	"const RunOK",
 	"func New",
 	"method Handle.Beat",
+	"method Handle.Changed",
 	"method Handle.Every",
 	"method Handle.LastRun",
 	"method Handle.Paused",

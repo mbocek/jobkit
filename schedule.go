@@ -159,10 +159,6 @@ func sameMonth(c, fired time.Time, loc *time.Location) bool {
 	return c.Year() == f.Year() && c.Month() == f.Month()
 }
 
-// settingsWakeEvery bounds how long a waiting job goes without re-reading its schedule, so a
-// change reaches a job that is days away from its next run.
-const settingsWakeEvery = 30 * time.Second
-
 // scheduleFor is the admin's override for key, or def when there is none.
 func (r *recorder) scheduleFor(key Key, def Schedule) Schedule {
 	if r == nil {
@@ -193,13 +189,15 @@ func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
 }
 
 // waitForInterval returns once the job's interval since `since` has passed, false when ctx ends.
+// An interval an admin changes meanwhile counts from since too.
 func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Duration, since time.Time) bool {
 	for {
+		changed := r.changes()
 		wait := time.Until(since.Add(r.EveryFor(key, def)))
 		if wait <= 0 {
 			return true
 		}
-		if !sleep(ctx, min(wait, settingsWakeEvery)) {
+		if !sleepUnlessChanged(ctx, wait, changed) {
 			return false
 		}
 	}
@@ -212,13 +210,15 @@ func (r *recorder) waitForInterval(ctx context.Context, key Key, def time.Durati
 func (r *recorder) waitForCalendarRun(ctx context.Context, key Key, def calendar, lastFired time.Time) (time.Time, bool) {
 	anchor := time.Now()
 	for {
+		changed := r.changes()
 		next := r.calendarFor(key, def).next(anchor, lastFired)
 		now := time.Now()
 		if !next.After(now) {
 			return next, true
 		}
 		anchor = now
-		if !sleep(ctx, min(next.Sub(now), settingsWakeEvery)) {
+		// A job weeks from its next run beats meanwhile, or it would read as stale.
+		if !sleepUnlessChanged(ctx, min(next.Sub(now), beatWriteEvery), changed) {
 			return time.Time{}, false
 		}
 		r.Beat(ctx, key, nil)
@@ -238,11 +238,16 @@ func (r *recorder) lastRunAt(ctx context.Context, key Key) time.Time {
 	return last
 }
 
-func sleep(ctx context.Context, d time.Duration) bool {
+// sleepUnlessChanged returns early, and true, when changed fires; false when ctx ends.
+func sleepUnlessChanged(ctx context.Context, d time.Duration, changed <-chan struct{}) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(d):
+	case <-timer.C:
+		return true
+	case <-changed:
 		return true
 	}
 }

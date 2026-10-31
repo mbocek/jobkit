@@ -52,6 +52,12 @@ func (h Handle) Record(ctx context.Context, started time.Time, out Outcome) {
 	}
 }
 
+// Changed is closed by the next change of any job's pause or schedule, on this replica at once and
+// from another within the settings refresh; ask Paused and Schedule again after it fires.
+func (h Handle) Changed() <-chan struct{} {
+	return h.rec.changes()
+}
+
 // LastRun is when the job last finished a run other than an interrupted one; zero when it never did
 // or the store could not say.
 func (h Handle) LastRun(ctx context.Context) time.Time {

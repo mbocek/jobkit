@@ -42,6 +42,7 @@ func (r *recorder) setPaused(key Key, paused bool) {
 	}
 	r.paused = next
 	r.settingsVersion++
+	r.announceSettingsLocked()
 }
 
 // setSchedule applies a schedule override on this replica at once; nil returns the job to its
@@ -61,6 +62,23 @@ func (r *recorder) setSchedule(key Key, s Schedule) {
 	}
 	r.schedules = next
 	r.settingsVersion++
+	r.announceSettingsLocked()
+}
+
+func (r *recorder) announceSettingsLocked() {
+	close(r.settingsChanged)
+	r.settingsChanged = make(chan struct{})
+}
+
+// changes is closed by the next change of a pause or a schedule; nil, which never fires, for a nil
+// recorder.
+func (r *recorder) changes() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	r.settingsMu.RLock()
+	defer r.settingsMu.RUnlock()
+	return r.settingsChanged
 }
 
 // refreshSettings keeps the last known pauses and schedules when the read fails: an unreachable
@@ -90,6 +108,9 @@ func (r *recorder) refreshSettings(ctx context.Context) error {
 		return nil
 	}
 	previous := r.paused
+	if !maps.Equal(previous, paused) || !maps.Equal(r.schedules, schedules) {
+		r.announceSettingsLocked()
+	}
 	r.paused = paused
 	r.schedules = schedules
 	r.settingsMu.Unlock()

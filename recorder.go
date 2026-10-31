@@ -41,6 +41,7 @@ type recorder struct {
 	paused          map[Key]bool
 	schedules       map[Key]Schedule
 	settingsVersion uint64
+	settingsChanged chan struct{} // closed and replaced whenever a pause or a schedule changes
 }
 
 func newRecorder(store Store, host string, log *slog.Logger) *recorder {
@@ -51,6 +52,8 @@ func newRecorder(store Store, host string, log *slog.Logger) *recorder {
 		marks:     map[Key]beatMark{},
 		paused:    map[Key]bool{},
 		schedules: map[Key]Schedule{},
+
+		settingsChanged: make(chan struct{}),
 	}
 }
 

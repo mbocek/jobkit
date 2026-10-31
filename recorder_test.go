@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -307,4 +308,51 @@ func TestRecorder_LastRunAtIsZeroWhenTheReadFails(t *testing.T) {
 	rec := jobs.NewRecorder(failingStore{}, "api-test", slog.New(slog.DiscardHandler))
 
 	require.True(t, rec.LastRunAt(context.Background(), recDigest).IsZero())
+}
+
+func TestRecorder_WaitForIntervalTakesAShorterOverrideAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec, _ := newMemRecorder()
+		since := time.Now()
+		done := make(chan bool, 1)
+		go func() { done <- rec.WaitForInterval(t.Context(), recCleanup, 24*time.Hour, since) }()
+		synctest.Wait()
+
+		time.Sleep(time.Second)
+		rec.SetSchedule(recCleanup, jobs.Interval{Every: 2 * time.Second})
+		time.Sleep(time.Second)
+
+		require.True(t, received(t, done), "the override counts from since, not from the next wake")
+	})
+}
+
+func TestHandle_ChangedFiresOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newAdminHarness(t)
+		h.register(testInterval)
+		changed := make(chan struct{}, 1)
+		h.sched.Register(jobs.Job{Key: testDaily, Runner: jobs.RunnerFunc(func(ctx context.Context, job jobs.Handle) {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-job.Changed():
+					changed <- struct{}{}
+				}
+			}
+		})})
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() { h.sched.Run(ctx) })
+		t.Cleanup(func() { cancel(); wg.Wait() })
+		synctest.Wait()
+
+		time.Sleep(time.Minute) // two settings refreshes with nothing new
+		synctest.Wait()
+		require.Empty(t, changed)
+
+		_, err := h.sched.Pause(t.Context(), testInterval, "maintenance", uuid.Nil)
+		require.NoError(t, err)
+		received(t, changed)
+	})
 }

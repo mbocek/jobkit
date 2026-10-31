@@ -108,6 +108,8 @@ scheduler.Register(jobs.Job{Key: "outbox", Runner: outbox})
 ```
 
 `Paused`, `Schedule` and `Every` answer from memory, so they are cheap enough to ask every cycle.
+`Changed` is closed by the next pause or schedule change, so a loop that waits can wait on it too;
+`Periodic` does, and a job waiting for its next run picks a change up at once.
 `Record` writes a cycle the way `Periodic` does and `LastRun` reads the last finished run back, so
 a new kind of runner needs nothing more than the `Handle`. The zero `Handle` records nothing and is
 never paused, which is what a unit test of a runner passes.

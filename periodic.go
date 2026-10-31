@@ -93,15 +93,7 @@ func (p Periodic) waitInterval(ctx context.Context, job Handle, since time.Time)
 }
 
 func waitUntil(ctx context.Context, due time.Time) bool {
-	for {
-		wait := time.Until(due)
-		if wait <= 0 {
-			return true
-		}
-		if !sleep(ctx, min(wait, settingsWakeEvery)) {
-			return false
-		}
-	}
+	return sleepUnlessChanged(ctx, time.Until(due), nil)
 }
 
 func (p Periodic) calendarLoop(ctx context.Context, job Handle, def calendar) {
