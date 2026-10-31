@@ -130,7 +130,7 @@ func (c *cycler) cycleUnlessPaused(ctx context.Context) {
 // or a leadership handover.
 func (c *cycler) calendarLoop(ctx context.Context) {
 	job := c.job
-	lastFired, err := job.LastRun(ctx)
+	lastFired, err := job.lastRun(ctx)
 	if err != nil {
 		job.Log().Warn("could not read the job's last run; a time moved later today may run it again", "error", err)
 	}
@@ -155,7 +155,7 @@ func (c *cycler) cycle(ctx context.Context, at time.Time) {
 	var count cycleCount
 	err := c.do(ctx, Cycle{At: at, Schedule: c.job.Schedule(), First: c.first, count: &count})
 	c.first = false
-	c.job.Record(ctx, started, count.items, err)
+	c.job.record(ctx, started, count.items, err)
 }
 
 func calendarOf(job Handle) Calendar {

@@ -32,10 +32,6 @@ type FixedSilence interface {
 	FixedSilence() bool
 }
 
-type RunnerFunc func(ctx context.Context, job Handle)
-
-func (f RunnerFunc) Run(ctx context.Context, job Handle) { f(ctx, job) }
-
 type Config struct {
 	Catalog []Definition
 	Store   Store

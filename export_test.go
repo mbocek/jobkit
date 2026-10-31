@@ -53,6 +53,16 @@ func (c *SettingsCache) ScheduleFor(key Key, def Schedule) Schedule { return c.s
 func (c *SettingsCache) Refresh(ctx context.Context) error          { return c.refresh(ctx) }
 func (c *SettingsCache) LoadAtStartup(ctx context.Context)          { c.loadAtStartup(ctx) }
 
+type RunnerFunc func(ctx context.Context, job Handle)
+
+func (f RunnerFunc) Run(ctx context.Context, job Handle) { f(ctx, job) }
+
+func (h Handle) Record(ctx context.Context, started time.Time, items *int, err error) {
+	h.record(ctx, started, items, err)
+}
+
+func (h Handle) LastRun(ctx context.Context) (time.Time, error) { return h.lastRun(ctx) }
+
 // NewHandle binds def to parts a test keeps its hands on; a nil part behaves as in the zero Handle.
 func NewHandle(def Definition, rec *Recorder, settings *SettingsCache) Handle {
 	return Handle{def: def, rec: rec, settings: settings, log: slog.New(slog.DiscardHandler)}

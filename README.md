@@ -110,8 +110,8 @@ runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Po
   handovers too: the last run is read back from the store. That guard exists because an admin can
   move the time after today's run; any other calendar fires at each occurrence.
 
-A job that keeps its own loop (its own back-off, several workers per replica) is its own `Runner`,
-or a `jobs.RunnerFunc`. It gets a `Handle` bound to its key:
+A job that keeps its own loop (its own back-off, several workers per replica) is its own `Runner`.
+It gets a `Handle` bound to its key:
 
 ```go
 func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
@@ -126,8 +126,8 @@ func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
 scheduler.Register(jobs.Job{Key: "outbox", Runner: outbox})
 ```
 
-The `Handle` is everything a runner gets from the scheduler, and `Periodic` and `Polled` use
-nothing else, so a runner of another package can do whatever they do:
+The `Handle` is everything a runner gets from the scheduler. Recording a run is `Periodic`'s and
+`Polled`'s alone; a runner of its own reports through heartbeats:
 
 | Method | What it is |
 |--------|------------|
@@ -136,8 +136,6 @@ nothing else, so a runner of another package can do whatever they do:
 | `Paused()` | whether an admin paused the job |
 | `Changed()` | a channel closed by the next pause, resume or schedule change; ask again after it fires |
 | `Beat(ctx, err)` | a heartbeat |
-| `Record(ctx, started, items, err)` | what one cycle left behind, by the job's `Kind` and `ErrNothingDue` |
-| `LastRun(ctx)` | the last finished run, on any replica |
 | `Log()` | a logger carrying the job's key |
 
 `Schedule`, `Paused` and `Changed` answer from memory, so they are cheap enough to ask every cycle.

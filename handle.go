@@ -51,9 +51,9 @@ func (h Handle) Beat(ctx context.Context, err error) {
 	h.rec.beat(ctx, h.def.Key, err)
 }
 
-// Record writes what one cycle that began at started left behind: a heartbeat for a KindPoller job
+// record writes what one cycle that began at started left behind: a heartbeat for a KindPoller job
 // or a cycle that returned ErrNothingDue, a run otherwise. A nil items records no count.
-func (h Handle) Record(ctx context.Context, started time.Time, items *int, err error) {
+func (h Handle) record(ctx context.Context, started time.Time, items *int, err error) {
 	if h.rec == nil {
 		return
 	}
@@ -68,9 +68,9 @@ func (h Handle) Record(ctx context.Context, started time.Time, items *int, err e
 	h.rec.run(ctx, h.def.Key, started, items, err)
 }
 
-// LastRun is when the job last finished a run other than an interrupted one, on any replica; zero
+// lastRun is when the job last finished a run other than an interrupted one, on any replica; zero
 // when it never did.
-func (h Handle) LastRun(ctx context.Context) (time.Time, error) {
+func (h Handle) lastRun(ctx context.Context) (time.Time, error) {
 	if h.rec == nil {
 		return time.Time{}, nil
 	}
