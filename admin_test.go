@@ -34,7 +34,7 @@ func newAdminHarness(t *testing.T) *adminHarness {
 }
 
 func (h *adminHarness) register(key jobs.Key) {
-	h.sched.Register(jobs.Job{Key: key, Loop: func(context.Context, jobs.LoopJob) {}})
+	h.sched.Register(jobs.Job{Key: key, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
 }
 
 func (h *adminHarness) view(t *testing.T, key jobs.Key) jobs.JobView {
@@ -249,18 +249,17 @@ func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, uuid.Nil)
 		require.NoError(t, err)
 		got := make(chan jobs.Schedule, 1)
-		h.sched.Register(jobs.Job{Key: testInterval, Poll: time.Minute, RunAtStart: true,
-			Run: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
-				select {
-				case got <- cycle.Schedule:
-				default:
-				}
-				return jobs.Outcome{}
-			}})
+		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Periodic{Poll: time.Minute, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
+			select {
+			case got <- cycle.Schedule:
+			default:
+			}
+			return jobs.Outcome{}
+		}}})
 
 		ctx, cancel := context.WithCancel(t.Context())
 		var wg sync.WaitGroup
-		h.sched.Start(ctx, wg.Go)
+		wg.Go(func() { h.sched.Run(ctx) })
 		t.Cleanup(func() { cancel(); wg.Wait() })
 
 		require.Equal(t, jobs.Interval{Every: 10 * time.Minute}, <-got, "a polled job decides what is due from the admin's interval")

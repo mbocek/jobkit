@@ -17,8 +17,12 @@ func TestScheduler_RegisterRefusesAnIntervalThatWouldSpin(t *testing.T) {
 		noop := func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }
 		zero := jobs.Interval{Every: 0}
 
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Schedule: zero, Run: noop}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Poll: -time.Second, Run: noop}) })
-		require.NotPanics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Schedule: zero, Poll: time.Second, Run: noop}) })
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Schedule: zero, Runner: jobs.Periodic{Do: noop}}) })
+		require.Panics(t, func() {
+			h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{Poll: -time.Second, Do: noop}})
+		})
+		require.NotPanics(t, func() {
+			h.sched.Register(jobs.Job{Key: schedPoller, Schedule: zero, Runner: jobs.Periodic{Poll: time.Second, Do: noop}})
+		})
 	})
 }

@@ -132,7 +132,7 @@ func (h *harness) start(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
-	h.sched.Start(ctx, func(fn func()) { h.wg.Go(fn) })
+	h.wg.Go(func() { h.sched.Run(ctx) })
 	t.Cleanup(h.stop)
 }
 
@@ -145,15 +145,11 @@ func TestScheduler_IntervalJobRunsAtStartThenEveryInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{
-			Key:        schedPoller,
-			RunAtStart: true,
-			Run: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
-				require.True(t, cycle.At.IsZero(), "an interval job has no occurrence")
-				cycles.Add(1)
-				return jobs.Outcome{}
-			},
-		})
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
+			require.True(t, cycle.At.IsZero(), "an interval job has no occurrence")
+			cycles.Add(1)
+			return jobs.Outcome{}
+		}}})
 		h.start(t)
 
 		settled(t, func() bool { return cycles.Load() == 1 })
@@ -167,10 +163,10 @@ func TestScheduler_WithoutRunAtStartTheFirstCycleWaitsAnInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: schedPoller, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			cycles.Add(1)
 			return jobs.Outcome{}
-		}})
+		}}})
 		h.start(t)
 
 		synctest.Wait()
@@ -183,9 +179,9 @@ func TestScheduler_WithoutRunAtStartTheFirstCycleWaitsAnInterval(t *testing.T) {
 func TestScheduler_PollerOutcomeIsRecordedAsAHeartbeat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		h.sched.Register(jobs.Job{Key: schedPoller, RunAtStart: true, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			return jobs.Outcome{Err: errors.New("db gone")}
-		}})
+		}}})
 		h.start(t)
 
 		settled(t, func() bool {
@@ -203,13 +199,13 @@ func TestScheduler_RunJobRecordsARunWithItemsAndASkipAsAHeartbeat(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		var cycle atomic.Int32
-		h.sched.Register(jobs.Job{Key: schedRun, RunAtStart: true, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			if cycle.Add(1) == 1 {
 				n := 7
 				return jobs.Outcome{Items: &n}
 			}
 			return jobs.Outcome{Skipped: true}
-		}})
+		}}})
 		h.start(t)
 
 		settled(t, func() bool { _, runs := h.store.snapshot(); return len(runs) == 1 })
@@ -232,10 +228,10 @@ func TestScheduler_JobPausedBeforeARestartSkipsItsFirstCycle(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		h.store.pause(schedPoller)
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: schedPoller, RunAtStart: true, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			cycles.Add(1)
 			return jobs.Outcome{}
-		}})
+		}}})
 		h.start(t)
 
 		synctest.Wait()
@@ -258,10 +254,10 @@ func TestScheduler_CalendarJobRunsForTheOccurrence(t *testing.T) {
 		loc := berlin(t)
 		h := newHarness(t, time.Date(2026, 10, 29, 3, 59, 50, 0, loc))
 		got := make(chan time.Time, 1)
-		h.sched.Register(jobs.Job{Key: schedDaily, Run: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedDaily, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
 			got <- cycle.At
 			return jobs.Outcome{}
-		}})
+		}}})
 		h.start(t)
 
 		synctest.Wait()
@@ -276,10 +272,10 @@ func TestScheduler_PollOverridesTheScheduleIntervalAsTheLoopPeriod(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: schedRun, Poll: 5 * time.Second, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{Poll: 5 * time.Second, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			cycles.Add(1)
 			return jobs.Outcome{Skipped: true}
-		}})
+		}}})
 		h.start(t)
 
 		synctest.Wait()
@@ -295,12 +291,7 @@ func TestScheduler_OnStartRunsBeforeTheFirstCycle(t *testing.T) {
 		var order []string
 		var mu sync.Mutex
 		note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
-		h.sched.Register(jobs.Job{
-			Key:        schedRun,
-			RunAtStart: true,
-			OnStart:    func(context.Context) { note("start") },
-			Run:        func(context.Context, jobs.Cycle) jobs.Outcome { note("cycle"); return jobs.Outcome{} },
-		})
+		h.sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{RunAtStart: true, OnStart: func(context.Context) { note("start") }, Do: func(context.Context, jobs.Cycle) jobs.Outcome { note("cycle"); return jobs.Outcome{} }}})
 		h.start(t)
 
 		settled(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(order) == 2 })
@@ -313,12 +304,12 @@ func TestScheduler_OnStartRunsBeforeTheFirstCycle(t *testing.T) {
 func TestScheduler_LeaderElectedJobRunsThroughTheProvider(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		h.sched.Register(jobs.Job{Key: schedLeader, RunAtStart: true, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedLeader, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			return jobs.Outcome{}
-		}})
-		h.sched.Register(jobs.Job{Key: schedPoller, RunAtStart: true, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		}}})
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			return jobs.Outcome{}
-		}})
+		}}})
 		h.start(t)
 
 		settled(t, func() bool { return len(h.leaders.led()) == 1 })
@@ -330,9 +321,9 @@ func TestScheduler_RegisterMarksTheJobStartedWithItsScheduleOverride(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		configured := jobs.Daily{Hour: 6, Minute: 30, Zone: berlinZone}
-		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: configured, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: schedDaily, Schedule: configured, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 			return jobs.Outcome{}
-		}})
+		}}})
 
 		for _, j := range h.reg.Jobs() {
 			switch j.Definition.Key {
@@ -352,40 +343,38 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		noop := func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }
 
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: jobs.Key("nope"), Run: noop}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedShift, Run: noop}) },
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: jobs.Key("nope"), Runner: jobs.Periodic{Do: noop}}) })
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedShift, Runner: jobs.Periodic{Do: noop}}) },
 			"a working-days job without a Poll")
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller}) }, "neither Run nor Loop")
-		require.Panics(t, func() {
-			h.sched.Register(jobs.Job{Key: schedPoller, Run: noop, Loop: func(context.Context, jobs.LoopJob) {}})
-		}, "both Run and Loop")
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller}) }, "no Runner")
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true}}) }, "Periodic without Do")
 		every := jobs.Interval{Every: time.Minute}
 		require.Panics(t, func() {
-			h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Loop: func(context.Context, jobs.LoopJob) {}})
+			h.sched.Register(jobs.Job{Key: schedShift, Schedule: &every, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
 		}, "a pointer satisfies Schedule but is no schedule the scheduler knows")
 	})
 }
 
-func TestScheduler_LoopJobRunsItsOwnLoopAfterTheSettingsLoad(t *testing.T) {
+func TestScheduler_OwnLoopRunsAfterTheSettingsLoad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		h.store.pause(schedShift)
 		pausedAtStart := make(chan bool, 1)
-		h.sched.Register(jobs.Job{Key: schedShift, Loop: func(_ context.Context, job jobs.LoopJob) {
+		h.sched.Register(jobs.Job{Key: schedShift, Runner: jobs.RunnerFunc(func(_ context.Context, job jobs.Handle) {
 			pausedAtStart <- job.Paused()
-		}})
+		})})
 		h.start(t)
 
 		require.True(t, <-pausedAtStart, "the loop reads the stored pause from its very first iteration")
 	})
 }
 
-func TestScheduler_LoopJobBeatsUnderItsOwnKey(t *testing.T) {
+func TestScheduler_OwnLoopBeatsUnderItsKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		h.sched.Register(jobs.Job{Key: schedShift, Loop: func(ctx context.Context, job jobs.LoopJob) {
+		h.sched.Register(jobs.Job{Key: schedShift, Runner: jobs.RunnerFunc(func(ctx context.Context, job jobs.Handle) {
 			job.Beat(ctx, nil)
-		}})
+		})})
 		h.start(t)
 
 		settled(t, func() bool { beats, _ := h.store.snapshot(); return len(beats) == 1 })
@@ -394,20 +383,23 @@ func TestScheduler_LoopJobBeatsUnderItsOwnKey(t *testing.T) {
 	})
 }
 
-func TestLoopJob_ZeroValueRecordsNothingAndIsNeverPaused(t *testing.T) {
-	var job jobs.LoopJob
+func TestHandle_ZeroValueRecordsNothingAndIsNeverPaused(t *testing.T) {
+	var job jobs.Handle
 
 	job.Beat(t.Context(), nil)
+	job.Record(t.Context(), time.Now(), jobs.Outcome{})
 
 	require.False(t, job.Paused())
 	require.Equal(t, time.Minute, job.Every(time.Minute))
+	require.Nil(t, job.Schedule())
+	require.True(t, job.LastRun(t.Context()).IsZero())
 }
 
 func TestScheduler_StopsWhenTheContextEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		h.sched.Register(jobs.Job{Key: schedPoller, Run: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }})
-		h.sched.Register(jobs.Job{Key: schedDaily, Run: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }})
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }}})
+		h.sched.Register(jobs.Job{Key: schedDaily, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }}})
 		h.start(t)
 		synctest.Wait()
 

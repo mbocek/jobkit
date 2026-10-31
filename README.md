@@ -33,13 +33,13 @@ scheduler := jobs.New(jobs.Config{
 	Log:     logger,
 })
 
-scheduler.Register(jobs.Job{Key: "cleanup", RunAtStart: true, Run: cleanupOnce})
-scheduler.Start(ctx, wg.Go)
+scheduler.Register(jobs.Job{Key: "cleanup", Runner: jobs.Periodic{Do: cleanupOnce, RunAtStart: true}})
+wg.Go(func() { scheduler.Run(ctx) })
 ```
 
-`Start` loads the pauses and schedule overrides before any job runs, so a job paused before a
-restart gets no cycle in after it, and keeps them refreshed every 30 s. Every goroutine goes
-through `spawn`, so the caller waits for all of them on shutdown.
+`Run` loads the pauses and schedule overrides before any job runs, so a job paused before a
+restart gets no cycle in after it, and keeps them refreshed every 30 s. It returns once `ctx` has
+ended and every job has stopped, so the caller waits for it on shutdown.
 
 `Register` panics on a key the catalog does not know and on fields that contradict the schedule:
 that is a wiring bug, caught at startup.
@@ -66,14 +66,20 @@ A `Definition` is the job as the application knows it, whether or not this proce
 ```go
 jobs.Job{
 	Key:        "report_send",
-	Run:        func(ctx context.Context, cycle jobs.Cycle) jobs.Outcome { ... },
-	RunAtStart: false,            // an interval job: run at once in every leadership term
-	Poll:       time.Minute,      // a fixed loop period the admin's interval does not move
-	OnStart:    nil,              // runs at the start of every leadership term
-	Schedule:   nil,              // replaces the catalog's default, e.g. an interval from config
-	MaxSilence: 0,                // replaces the catalog's budget, with Schedule
+	Runner:     jobs.Periodic{...}, // or the job's own loop, see below
+	Schedule:   nil,                // replaces the catalog's default, e.g. an interval from config
+	MaxSilence: 0,                  // replaces the catalog's budget, with Schedule
+}
+
+jobs.Periodic{
+	Do:         func(ctx context.Context, cycle jobs.Cycle) jobs.Outcome { ... },
+	RunAtStart: false,       // an interval job: run at once in every leadership term
+	Poll:       time.Minute, // a fixed loop period the admin's interval does not move
+	OnStart:    nil,         // runs at the start of every leadership term
 }
 ```
+
+A `Runner` is anything with `Run(ctx, jobs.Handle)`. `Periodic` is the one the scheduler cycles:
 
 - `cycle.At` is the calendar occurrence a daily or monthly run is for, zero otherwise. Derive the
   day the run covers from it, not from the wall clock: a wake delayed past midnight still belongs
@@ -85,22 +91,26 @@ jobs.Job{
 - A calendar job runs at most once per day (month), across restarts and leadership handovers too:
   the last run is read back from the store.
 
-A job that keeps its own loop (its own back-off, several workers per replica) registers `Loop`
-instead of `Run`. It gets a `LoopJob` bound to its key:
+A job that keeps its own loop (its own back-off, several workers per replica) is its own `Runner`,
+or a `jobs.RunnerFunc`. It gets a `Handle` bound to its key:
 
 ```go
-scheduler.Register(jobs.Job{Key: "outbox", Loop: func(ctx context.Context, job jobs.LoopJob) {
+func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
 	for ctx.Err() == nil {
 		job.Beat(ctx, err) // written at most once a minute, at once when err flips
 		if job.Paused() { ... }
 		every := job.Every(time.Second)
 		...
 	}
-}})
+}
+
+scheduler.Register(jobs.Job{Key: "outbox", Runner: outbox})
 ```
 
-`Paused` and `Every` answer from memory, so they are cheap enough to ask every cycle. The zero
-`LoopJob` records nothing and is never paused, which is what a unit test of the loop passes.
+`Paused`, `Schedule` and `Every` answer from memory, so they are cheap enough to ask every cycle.
+`Record` writes a cycle the way `Periodic` does and `LastRun` reads the last finished run back, so
+a new kind of runner needs nothing more than the `Handle`. The zero `Handle` records nothing and is
+never paused, which is what a unit test of a runner passes.
 Code outside a job that needs to know whether one is paused asks `scheduler.Paused(key)`.
 
 ## Admin

@@ -72,7 +72,7 @@ func (h *pollHarness) start(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
-	h.sched.Start(ctx, func(fn func()) { h.wg.Go(fn) })
+	h.wg.Go(func() { h.sched.Run(ctx) })
 	t.Cleanup(func() { h.cancel(); h.wg.Wait() })
 }
 
@@ -91,11 +91,11 @@ func TestScheduler_WorkingDaysJobWithPollRunsEveryPollAndKeepsItsSchedule(t *tes
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: pollWorkingDays, Poll: time.Minute, Run: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
+		h.sched.Register(jobs.Job{Key: pollWorkingDays, Runner: jobs.Periodic{Poll: time.Minute, Do: func(_ context.Context, cycle jobs.Cycle) jobs.Outcome {
 			require.True(t, cycle.At.IsZero(), "a polled job has no occurrence")
 			cycles.Add(1)
 			return jobs.Outcome{Skipped: true}
-		}})
+		}}})
 
 		j := h.registered(t, pollWorkingDays)
 		require.True(t, j.Started)
@@ -117,9 +117,9 @@ func TestScheduler_PerTenantJobWithPollIsAccepted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		require.NotPanics(t, func() {
-			h.sched.Register(jobs.Job{Key: pollPerTenant, Poll: 5 * time.Second, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+			h.sched.Register(jobs.Job{Key: pollPerTenant, Runner: jobs.Periodic{Poll: 5 * time.Second, Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 				return jobs.Outcome{}
-			}})
+			}}})
 		})
 		require.True(t, h.registered(t, pollPerTenant).Started)
 	})
@@ -129,9 +129,9 @@ func TestScheduler_WorkingDaysAndPerTenantStillNeedAPoll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		noop := func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollWorkingDays, Run: noop}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollPerTenant, Run: noop}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollDaily, Poll: time.Minute, Run: noop}) },
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollWorkingDays, Runner: jobs.Periodic{Do: noop}}) })
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollPerTenant, Runner: jobs.Periodic{Do: noop}}) })
+		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollDaily, Runner: jobs.Periodic{Poll: time.Minute, Do: noop}}) },
 			"a calendar job fires at its occurrence, not on a poll")
 	})
 }
@@ -140,12 +140,7 @@ func TestScheduler_MaxSilenceOverridesTheCatalog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		configured := jobs.Interval{Every: 30 * time.Second}
-		h.sched.Register(jobs.Job{
-			Key:        pollInterval,
-			Schedule:   configured,
-			MaxSilence: 3*30*time.Second + 2*time.Minute,
-			Run:        func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} },
-		})
+		h.sched.Register(jobs.Job{Key: pollInterval, Schedule: configured, MaxSilence: 3*30*time.Second + 2*time.Minute, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }}})
 
 		j := h.registered(t, pollInterval)
 		require.Equal(t, configured, j.Definition.Schedule)
@@ -156,12 +151,7 @@ func TestScheduler_MaxSilenceOverridesTheCatalog(t *testing.T) {
 func TestScheduler_MaxSilenceAloneKeepsTheCatalogSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
-		h.sched.Register(jobs.Job{
-			Key:        pollWorkingDays,
-			Poll:       time.Minute,
-			MaxSilence: 7 * time.Minute,
-			Run:        func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} },
-		})
+		h.sched.Register(jobs.Job{Key: pollWorkingDays, MaxSilence: 7 * time.Minute, Runner: jobs.Periodic{Poll: time.Minute, Do: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }}})
 
 		j := h.registered(t, pollWorkingDays)
 		require.Equal(t, jobs.WorkingDays{Hour: 15, Zone: berlinZone}, j.Definition.Schedule)
@@ -173,9 +163,9 @@ func TestScheduler_NegativeMaxSilenceIsRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, jobs.SingleLeader{})
 		require.Panics(t, func() {
-			h.sched.Register(jobs.Job{Key: pollInterval, MaxSilence: -time.Minute, Run: func(context.Context, jobs.Cycle) jobs.Outcome {
+			h.sched.Register(jobs.Job{Key: pollInterval, MaxSilence: -time.Minute, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) jobs.Outcome {
 				return jobs.Outcome{}
-			}})
+			}}})
 		})
 	})
 }
@@ -184,12 +174,7 @@ func TestScheduler_OnStartRunsAgainInEveryLeadershipTerm(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, termLeaders{terms: 3})
 		var starts atomic.Int32
-		h.sched.Register(jobs.Job{
-			Key:     pollPerTenant,
-			Poll:    5 * time.Second,
-			OnStart: func(context.Context) { starts.Add(1) },
-			Run:     func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} },
-		})
+		h.sched.Register(jobs.Job{Key: pollPerTenant, Runner: jobs.Periodic{Poll: 5 * time.Second, OnStart: func(context.Context) { starts.Add(1) }, Do: func(context.Context, jobs.Cycle) jobs.Outcome { return jobs.Outcome{} }}})
 		h.start(t)
 		time.Sleep(time.Second)
 
