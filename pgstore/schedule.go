@@ -68,28 +68,27 @@ func scheduleColumns(sched jobs.Schedule) (scheduleRow, error) {
 
 // A row without a type was written by a release that did not store one; it is skipped until the
 // migration that backfills the type runs.
-func (s *Store) Schedules(ctx context.Context) (map[jobs.Key]jobs.Schedule, error) {
+func (s *Store) loadSchedules(ctx context.Context, into map[jobs.Key]jobs.Schedule) error {
 	rows, err := s.pool.Query(ctx, s.sql(`
 		SELECT job, type, coalesce(every_seconds, 0), coalesce(day, 0), coalesce(hour, 0), coalesce(minute, 0)
 		FROM {schema}.job_schedules
 		WHERE type IS NOT NULL`))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	out := map[jobs.Key]jobs.Schedule{}
 	for rows.Next() {
 		var key jobs.Key
 		var typ string
 		var every, day, hour, minute int
 		if err := rows.Scan(&key, &typ, &every, &day, &hour, &minute); err != nil {
-			return nil, err
+			return err
 		}
 		if sched := scheduleOf(typ, every, day, hour, minute); sched != nil {
-			out[key] = sched
+			into[key] = sched
 		}
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 // scheduleOf is nil for a type this release does not know.

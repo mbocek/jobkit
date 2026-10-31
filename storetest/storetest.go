@@ -54,6 +54,13 @@ func overview(t *testing.T, s jobs.Store, runsPerJob int) jobs.Overview {
 	return ov
 }
 
+func settings(t *testing.T, s jobs.Store) jobs.Settings {
+	t.Helper()
+	got, err := s.Settings(context.Background())
+	require.NoError(t, err)
+	return got
+}
+
 func run(key jobs.Key, started time.Time, status jobs.RunStatus, items *int, errText string) jobs.Run {
 	return jobs.Run{Job: key, StartedAt: started, FinishedAt: started.Add(time.Minute), Status: status, Items: items, Error: errText, Host: "h"}
 }
@@ -170,9 +177,7 @@ func pauseReplaced(t *testing.T, s jobs.Store) {
 	first, second := uuid.NewString(), uuid.NewString()
 	require.NoError(t, s.Pause(ctx, KeyInterval, "SMTP provider down", first))
 
-	paused, err := s.PausedKeys(ctx)
-	require.NoError(t, err)
-	require.Equal(t, map[jobs.Key]bool{KeyInterval: true}, paused)
+	require.Equal(t, map[jobs.Key]bool{KeyInterval: true}, settings(t, s).Paused)
 	p := overview(t, s, 10).Pauses[KeyInterval]
 	require.Equal(t, "SMTP provider down", p.Reason)
 	require.Equal(t, first, p.PausedBy)
@@ -196,9 +201,7 @@ func resumeReportsPaused(t *testing.T, s jobs.Store) {
 	was, err = s.Resume(ctx, KeyInterval)
 	require.NoError(t, err)
 	require.False(t, was)
-	paused, err := s.PausedKeys(ctx)
-	require.NoError(t, err)
-	require.Empty(t, paused)
+	require.Empty(t, settings(t, s).Paused)
 }
 
 // The core hands over an override without a zone and reads it in the zone of the job's default.
@@ -214,15 +217,11 @@ func scheduleRoundTrips(t *testing.T, s jobs.Store) {
 		require.NoError(t, s.SetSchedule(ctx, key, sched, uuid.NewString()))
 	}
 
-	got, err := s.Schedules(ctx)
-	require.NoError(t, err)
-	require.Equal(t, want, got)
+	require.Equal(t, want, settings(t, s).Schedules)
 	require.Equal(t, want, overview(t, s, 10).Schedules)
 
 	require.NoError(t, s.SetSchedule(ctx, KeyDaily, jobs.Daily{Hour: 6}, ""))
-	got, err = s.Schedules(ctx)
-	require.NoError(t, err)
-	require.Equal(t, jobs.Daily{Hour: 6}, got[KeyDaily], "a second change replaces the first")
+	require.Equal(t, jobs.Daily{Hour: 6}, settings(t, s).Schedules[KeyDaily], "a second change replaces the first")
 }
 
 func resetReportsOverride(t *testing.T, s jobs.Store) {
@@ -234,9 +233,7 @@ func resetReportsOverride(t *testing.T, s jobs.Store) {
 	was, err = s.ResetSchedule(ctx, KeyInterval)
 	require.NoError(t, err)
 	require.False(t, was)
-	got, err := s.Schedules(ctx)
-	require.NoError(t, err)
-	require.Empty(t, got)
+	require.Empty(t, settings(t, s).Schedules)
 }
 
 func concurrentBeats(t *testing.T, s jobs.Store) {

@@ -67,6 +67,7 @@ var publicAPI = []string{
 	"type Schedule",
 	"type ScheduleChange",
 	"type Scheduler",
+	"type Settings",
 	"type Status",
 	"type Store",
 	"type WorkingDays",

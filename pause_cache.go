@@ -91,14 +91,11 @@ func (r *recorder) refreshSettings(ctx context.Context) error {
 	version := r.settingsVersion
 	r.settingsMu.RUnlock()
 
-	paused, err := r.store.PausedKeys(ctx)
+	settings, err := r.store.Settings(ctx)
 	if err != nil {
 		return err
 	}
-	schedules, err := r.store.Schedules(ctx)
-	if err != nil {
-		return err
-	}
+	paused, schedules := settings.Paused, settings.Schedules
 
 	r.settingsMu.Lock()
 	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next refresh

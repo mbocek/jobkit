@@ -110,10 +110,11 @@ func (s *Store) LastRunAt(ctx context.Context, key jobs.Key) (time.Time, error) 
 
 func (s *Store) Overview(ctx context.Context, runsPerJob int) (jobs.Overview, error) {
 	ov := jobs.Overview{
-		Statuses: map[jobs.Key]jobs.Status{},
-		Runs:     map[jobs.Key][]jobs.Run{},
-		Leases:   map[jobs.Key]jobs.Lease{},
-		Pauses:   map[jobs.Key]jobs.Pause{},
+		Statuses:  map[jobs.Key]jobs.Status{},
+		Runs:      map[jobs.Key][]jobs.Run{},
+		Leases:    map[jobs.Key]jobs.Lease{},
+		Pauses:    map[jobs.Key]jobs.Pause{},
+		Schedules: map[jobs.Key]jobs.Schedule{},
 	}
 	if err := s.loadStatuses(ctx, ov.Statuses); err != nil {
 		return jobs.Overview{}, err
@@ -127,11 +128,9 @@ func (s *Store) Overview(ctx context.Context, runsPerJob int) (jobs.Overview, er
 	if err := s.loadPauses(ctx, ov.Pauses); err != nil {
 		return jobs.Overview{}, err
 	}
-	schedules, err := s.Schedules(ctx)
-	if err != nil {
+	if err := s.loadSchedules(ctx, ov.Schedules); err != nil {
 		return jobs.Overview{}, err
 	}
-	ov.Schedules = schedules
 	return ov, nil
 }
 

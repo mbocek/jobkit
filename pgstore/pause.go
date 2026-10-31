@@ -66,19 +66,29 @@ func (s *Store) loadPauses(ctx context.Context, into map[jobs.Key]jobs.Pause) er
 	return rows.Err()
 }
 
-func (s *Store) PausedKeys(ctx context.Context) (map[jobs.Key]bool, error) {
+func (s *Store) Settings(ctx context.Context) (jobs.Settings, error) {
+	settings := jobs.Settings{Paused: map[jobs.Key]bool{}, Schedules: map[jobs.Key]jobs.Schedule{}}
+	if err := s.loadPausedKeys(ctx, settings.Paused); err != nil {
+		return jobs.Settings{}, err
+	}
+	if err := s.loadSchedules(ctx, settings.Schedules); err != nil {
+		return jobs.Settings{}, err
+	}
+	return settings, nil
+}
+
+func (s *Store) loadPausedKeys(ctx context.Context, into map[jobs.Key]bool) error {
 	rows, err := s.pool.Query(ctx, s.sql(`SELECT job FROM {schema}.job_pauses`))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	paused := map[jobs.Key]bool{}
 	for rows.Next() {
 		var job jobs.Key
 		if err := rows.Scan(&job); err != nil {
-			return nil, err
+			return err
 		}
-		paused[job] = true
+		into[job] = true
 	}
-	return paused, rows.Err()
+	return rows.Err()
 }

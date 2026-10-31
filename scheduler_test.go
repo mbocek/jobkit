@@ -63,10 +63,10 @@ func (s *recordingStore) pause(key jobs.Key) {
 	s.paused = map[jobs.Key]bool{key: true}
 }
 
-func (s *recordingStore) PausedKeys(context.Context) (map[jobs.Key]bool, error) {
+func (s *recordingStore) Settings(context.Context) (jobs.Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.paused, nil
+	return jobs.Settings{Paused: s.paused, Schedules: map[jobs.Key]jobs.Schedule{}}, nil
 }
 
 func (s *recordingStore) Resume(_ context.Context, key jobs.Key) (bool, error) {

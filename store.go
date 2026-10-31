@@ -47,6 +47,12 @@ type Pause struct {
 	PausedAt time.Time
 }
 
+// Settings is what admins changed: the paused jobs and the schedule overrides.
+type Settings struct {
+	Paused    map[Key]bool
+	Schedules map[Key]Schedule
+}
+
 type Beat struct {
 	Job    Key
 	At     time.Time
@@ -64,8 +70,7 @@ type Store interface {
 	WriteRun(ctx context.Context, run Run, retention time.Duration) error
 	// LastRunAt is zero when the job never finished a run other than an interrupted one.
 	LastRunAt(ctx context.Context, key Key) (time.Time, error)
-	PausedKeys(ctx context.Context) (map[Key]bool, error)
-	Schedules(ctx context.Context) (map[Key]Schedule, error)
+	Settings(ctx context.Context) (Settings, error)
 	Overview(ctx context.Context, runsPerJob int) (Overview, error)
 	Pause(ctx context.Context, key Key, reason string, by string) error
 	Resume(ctx context.Context, key Key) (bool, error)

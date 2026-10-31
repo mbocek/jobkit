@@ -37,11 +37,8 @@ type nopStore struct{}
 func (nopStore) WriteBeat(context.Context, jobs.Beat) error              { return nil }
 func (nopStore) WriteRun(context.Context, jobs.Run, time.Duration) error { return nil }
 func (nopStore) LastRunAt(context.Context, jobs.Key) (time.Time, error)  { return time.Time{}, nil }
-func (nopStore) PausedKeys(context.Context) (map[jobs.Key]bool, error) {
-	return map[jobs.Key]bool{}, nil
-}
-func (nopStore) Schedules(context.Context) (map[jobs.Key]jobs.Schedule, error) {
-	return map[jobs.Key]jobs.Schedule{}, nil
+func (nopStore) Settings(context.Context) (jobs.Settings, error) {
+	return jobs.Settings{Paused: map[jobs.Key]bool{}, Schedules: map[jobs.Key]jobs.Schedule{}}, nil
 }
 func (nopStore) Overview(context.Context, int) (jobs.Overview, error)               { return jobs.Overview{}, nil }
 func (nopStore) Pause(context.Context, jobs.Key, string, string) error              { return nil }

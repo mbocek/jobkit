@@ -59,8 +59,8 @@ func TestSchedule_ZoneOfAnOlderReleaseIsNotReadBack(t *testing.T) {
 		`INSERT INTO platform.job_schedules (job, type, hour, minute, zone) VALUES ('whats_new_digest', 'daily', 6, 15, 'Europe/Prague')`)
 	require.NoError(t, err)
 
-	got, err := pgstore.New(pool, "").Schedules(context.Background())
+	got, err := pgstore.New(pool, "").Settings(context.Background())
 
 	require.NoError(t, err)
-	require.Equal(t, jobs.Daily{Hour: 6, Minute: 15}, got["whats_new_digest"])
+	require.Equal(t, jobs.Daily{Hour: 6, Minute: 15}, got.Schedules["whats_new_digest"])
 }

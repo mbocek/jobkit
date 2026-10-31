@@ -146,14 +146,14 @@ func (s *Store) Resume(_ context.Context, key jobs.Key) (bool, error) {
 	return existed, nil
 }
 
-func (s *Store) PausedKeys(_ context.Context) (map[jobs.Key]bool, error) {
+func (s *Store) Settings(_ context.Context) (jobs.Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	paused := make(map[jobs.Key]bool, len(s.pauses))
 	for key := range s.pauses {
 		paused[key] = true
 	}
-	return paused, nil
+	return jobs.Settings{Paused: paused, Schedules: s.schedulesLocked()}, nil
 }
 
 func (s *Store) SetSchedule(_ context.Context, key jobs.Key, schedule jobs.Schedule, _ string) error {
@@ -169,12 +169,6 @@ func (s *Store) ResetSchedule(_ context.Context, key jobs.Key) (bool, error) {
 	_, existed := s.schedules[key]
 	delete(s.schedules, key)
 	return existed, nil
-}
-
-func (s *Store) Schedules(_ context.Context) (map[jobs.Key]jobs.Schedule, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.schedulesLocked(), nil
 }
 
 func (s *Store) schedulesLocked() map[jobs.Key]jobs.Schedule {

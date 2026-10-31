@@ -41,9 +41,8 @@ var errStoreDown = errors.New("store down")
 func (failingStore) LastRunAt(context.Context, jobs.Key) (time.Time, error) {
 	return time.Time{}, errStoreDown
 }
-func (failingStore) PausedKeys(context.Context) (map[jobs.Key]bool, error) { return nil, errStoreDown }
-func (failingStore) Schedules(context.Context) (map[jobs.Key]jobs.Schedule, error) {
-	return nil, errStoreDown
+func (failingStore) Settings(context.Context) (jobs.Settings, error) {
+	return jobs.Settings{}, errStoreDown
 }
 
 func TestRecordRunItems_WritesRunAndStatus(t *testing.T) {
