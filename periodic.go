@@ -204,12 +204,10 @@ func waitForOccurrence(ctx context.Context, job Handle, lastFired time.Time) (ti
 
 // sleepUnlessChanged returns early, and true, when changed fires; false when ctx ends.
 func sleepUnlessChanged(ctx context.Context, d time.Duration, changed <-chan struct{}) bool {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return false
-	case <-timer.C:
+	case <-time.After(d):
 		return true
 	case <-changed:
 		return true
