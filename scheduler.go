@@ -1,10 +1,12 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,7 +32,7 @@ type Config struct {
 	Store   Store
 	Leaders LeaderProvider // nil runs every leader-elected job in this process
 	Host    string
-	Log     *slog.Logger
+	Log     *slog.Logger // nil logs through slog.Default
 }
 
 type Scheduler struct {
@@ -40,6 +42,7 @@ type Scheduler struct {
 	leaders LeaderProvider
 	log     *slog.Logger
 	jobs    []scheduledJob
+	running atomic.Bool
 }
 
 type scheduledJob struct {
@@ -52,12 +55,13 @@ func New(cfg Config) *Scheduler {
 	if leaders == nil {
 		leaders = singleLeader{}
 	}
+	log := cmp.Or(cfg.Log, slog.Default())
 	return &Scheduler{
 		reg:     newRegistry(cfg.Catalog),
 		store:   cfg.Store,
-		rec:     newRecorder(cfg.Store, cfg.Host, cfg.Log),
+		rec:     newRecorder(cfg.Store, cfg.Host, log),
 		leaders: leaders,
-		log:     cfg.Log.With("component", "job_scheduler"),
+		log:     log.With("component", "job_scheduler"),
 	}
 }
 
@@ -66,9 +70,12 @@ func (s *Scheduler) Paused(key Key) bool {
 	return s.rec.Paused(key)
 }
 
-// Register panics on a job the catalog does not know or whose fields contradict its schedule:
-// that is a wiring bug caught at startup.
+// Register panics on a job the catalog does not know, on fields that contradict its schedule and
+// once Run has started: that is a wiring bug caught at startup.
 func (s *Scheduler) Register(job Job) {
+	if s.running.Load() {
+		panic(fmt.Sprintf("jobs: %q registered after Run started", job.Key))
+	}
 	def, ok := s.reg.definitionOf(job.Key)
 	if !ok {
 		panic(fmt.Sprintf("jobs: %q is not in the catalog", job.Key))
@@ -102,6 +109,7 @@ func (s *Scheduler) Register(job Job) {
 // Run loads the pauses and schedule overrides before any job runs, so a paused job gets no cycle
 // in after a restart, then runs every registered job until ctx ends and all of them have stopped.
 func (s *Scheduler) Run(ctx context.Context) {
+	s.running.Store(true)
 	s.rec.loadSettingsAtStartup(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.rec.runSettingsRefresh(ctx) })

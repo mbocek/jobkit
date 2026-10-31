@@ -355,6 +355,18 @@ func TestScheduler_RegisterRefusesUnknownKeysAndUnsupportedSchedules(t *testing.
 	})
 }
 
+func TestScheduler_RegisterRefusesAJobOnceRunHasStarted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		h.start(t)
+		synctest.Wait()
+
+		require.Panics(t, func() {
+			h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
+		}, "Run has already started the registered jobs and would never start this one")
+	})
+}
+
 func TestScheduler_OwnLoopRunsAfterTheSettingsLoad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))

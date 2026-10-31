@@ -40,8 +40,8 @@ wg.Go(func() { scheduler.Run(ctx) })
 restart gets no cycle in after it, and keeps them refreshed every 30 s. It returns once `ctx` has
 ended and every job has stopped, so the caller waits for it on shutdown.
 
-`Register` panics on a key the catalog does not know and on fields that contradict the schedule:
-that is a wiring bug, caught at startup.
+`Register` panics on a key the catalog does not know, on fields that contradict the schedule and
+after `Run` has started: that is a wiring bug, caught at startup.
 
 ## The catalog
 
