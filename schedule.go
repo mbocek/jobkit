@@ -164,9 +164,7 @@ func (r *recorder) scheduleFor(key Key, def Schedule) Schedule {
 	if r == nil {
 		return def
 	}
-	r.settingsMu.RLock()
-	defer r.settingsMu.RUnlock()
-	if s, ok := overrideOf(def, r.schedules[key]); ok {
+	if s, ok := overrideOf(def, r.settings.Load().schedules[key]); ok {
 		return s
 	}
 	return def
@@ -180,9 +178,7 @@ func (r *recorder) EveryFor(key Key, def time.Duration) time.Duration {
 	if r == nil {
 		return def
 	}
-	r.settingsMu.RLock()
-	defer r.settingsMu.RUnlock()
-	if every := intervalOf(r.schedules[key]); every > 0 {
+	if every := intervalOf(r.settings.Load().schedules[key]); every > 0 {
 		return every
 	}
 	return def

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -37,24 +38,19 @@ type recorder struct {
 	mu    sync.Mutex
 	marks map[Key]beatMark
 
-	settingsMu      sync.RWMutex
-	paused          map[Key]bool
-	schedules       map[Key]Schedule
-	settingsVersion uint64
-	settingsChanged chan struct{} // closed and replaced whenever a pause or a schedule changes
+	settingsMu sync.Mutex // serializes replacing the snapshot; readers only Load it
+	settings   atomic.Pointer[settings]
 }
 
 func newRecorder(store Store, host string, log *slog.Logger) *recorder {
-	return &recorder{
-		store:     store,
-		host:      host,
-		log:       log.With("component", "job_recorder"),
-		marks:     map[Key]beatMark{},
-		paused:    map[Key]bool{},
-		schedules: map[Key]Schedule{},
-
-		settingsChanged: make(chan struct{}),
+	r := &recorder{
+		store: store,
+		host:  host,
+		log:   log.With("component", "job_recorder"),
+		marks: map[Key]beatMark{},
 	}
+	r.settings.Store(newSettings(nil, nil))
+	return r
 }
 
 func (r *recorder) Beat(ctx context.Context, key Key, err error) {

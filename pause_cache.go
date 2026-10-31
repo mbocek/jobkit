@@ -14,14 +14,33 @@ const (
 	startupRefreshPause  = time.Second
 )
 
+// settings is one snapshot of the pauses and schedule overrides; it is replaced, never edited, so a
+// reader holding it needs no lock.
+type settings struct {
+	paused    map[Key]bool
+	schedules map[Key]Schedule
+	replaced  chan struct{} // closed when a newer snapshot takes this one's place
+}
+
+func newSettings(paused map[Key]bool, schedules map[Key]Schedule) *settings {
+	return &settings{paused: paused, schedules: schedules, replaced: make(chan struct{})}
+}
+
 // Paused is read at the top of every job cycle, so it answers from memory, never the database.
 func (r *recorder) Paused(key Key) bool {
 	if r == nil {
 		return false
 	}
-	r.settingsMu.RLock()
-	defer r.settingsMu.RUnlock()
-	return r.paused[key]
+	return r.settings.Load().paused[key]
+}
+
+// changes is closed by the next change of a pause or a schedule; nil, which never fires, for a nil
+// recorder.
+func (r *recorder) changes() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.settings.Load().replaced
 }
 
 // setPaused applies a pause on this replica at once, without waiting for the next refresh.
@@ -31,18 +50,15 @@ func (r *recorder) setPaused(key Key, paused bool) {
 	}
 	r.settingsMu.Lock()
 	defer r.settingsMu.Unlock()
-	next := make(map[Key]bool, len(r.paused)+1)
-	for k := range r.paused {
-		next[k] = true
-	}
+	current := r.settings.Load()
+	next := make(map[Key]bool, len(current.paused)+1)
+	maps.Copy(next, current.paused)
 	if paused {
 		next[key] = true
 	} else {
 		delete(next, key)
 	}
-	r.paused = next
-	r.settingsVersion++
-	r.announceSettingsLocked()
+	r.replaceSettingsLocked(newSettings(next, current.schedules))
 }
 
 // setSchedule applies a schedule override on this replica at once; nil returns the job to its
@@ -53,32 +69,19 @@ func (r *recorder) setSchedule(key Key, s Schedule) {
 	}
 	r.settingsMu.Lock()
 	defer r.settingsMu.Unlock()
-	next := make(map[Key]Schedule, len(r.schedules)+1)
-	maps.Copy(next, r.schedules)
+	current := r.settings.Load()
+	next := make(map[Key]Schedule, len(current.schedules)+1)
+	maps.Copy(next, current.schedules)
 	if s != nil {
 		next[key] = s
 	} else {
 		delete(next, key)
 	}
-	r.schedules = next
-	r.settingsVersion++
-	r.announceSettingsLocked()
+	r.replaceSettingsLocked(newSettings(current.paused, next))
 }
 
-func (r *recorder) announceSettingsLocked() {
-	close(r.settingsChanged)
-	r.settingsChanged = make(chan struct{})
-}
-
-// changes is closed by the next change of a pause or a schedule; nil, which never fires, for a nil
-// recorder.
-func (r *recorder) changes() <-chan struct{} {
-	if r == nil {
-		return nil
-	}
-	r.settingsMu.RLock()
-	defer r.settingsMu.RUnlock()
-	return r.settingsChanged
+func (r *recorder) replaceSettingsLocked(next *settings) {
+	close(r.settings.Swap(next).replaced)
 }
 
 // refreshSettings keeps the last known pauses and schedules when the read fails: an unreachable
@@ -87,31 +90,24 @@ func (r *recorder) refreshSettings(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	r.settingsMu.RLock()
-	version := r.settingsVersion
-	r.settingsMu.RUnlock()
-
-	settings, err := r.store.Settings(ctx)
+	seen := r.settings.Load()
+	stored, err := r.store.Settings(ctx)
 	if err != nil {
 		return err
 	}
-	paused, schedules := settings.Paused, settings.Schedules
 
 	r.settingsMu.Lock()
-	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next refresh
-	// picks the whole set up again.
-	if r.settingsVersion != version {
+	current := r.settings.Load()
+	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next
+	// refresh picks the whole set up again.
+	unchanged := maps.Equal(current.paused, stored.Paused) && maps.Equal(current.schedules, stored.Schedules)
+	if current != seen || unchanged {
 		r.settingsMu.Unlock()
 		return nil
 	}
-	previous := r.paused
-	if !maps.Equal(previous, paused) || !maps.Equal(r.schedules, schedules) {
-		r.announceSettingsLocked()
-	}
-	r.paused = paused
-	r.schedules = schedules
+	r.replaceSettingsLocked(newSettings(stored.Paused, stored.Schedules))
 	r.settingsMu.Unlock()
-	r.logPauseChanges(previous, paused)
+	r.logPauseChanges(current.paused, stored.Paused)
 	return nil
 }
 
@@ -153,7 +149,6 @@ func (r *recorder) runSettingsRefresh(ctx context.Context) {
 	}
 }
 
-// The maps handed in are never written again: setPaused replaces the map instead of editing it.
 func (r *recorder) logPauseChanges(previous, current map[Key]bool) {
 	for key := range current {
 		if !previous[key] {
