@@ -113,14 +113,18 @@ const (
 	selectStatuses = `
 		SELECT job, last_beat_at, last_ok_at, last_error_at, last_error, last_host
 		FROM {schema}.job_status`
+	// Driven by job_status, which WriteRun upserts with every run, so each job's newest runs come
+	// off idx_job_runs_job_started instead of a rank over every retained row.
 	selectNewestRuns = `
-		SELECT id, job, started_at, finished_at, status, items, error, host
-		FROM (
-			SELECT *, row_number() OVER (PARTITION BY job ORDER BY started_at DESC, id DESC) rn
-			FROM {schema}.job_runs
-		) x
-		WHERE rn <= $1
-		ORDER BY job, started_at DESC, id DESC`
+		SELECT r.id, r.job, r.started_at, r.finished_at, r.status, r.items, r.error, r.host
+		FROM {schema}.job_status s
+		CROSS JOIN LATERAL (
+			SELECT * FROM {schema}.job_runs
+			WHERE job = s.job
+			ORDER BY started_at DESC, id DESC
+			LIMIT $1
+		) r
+		ORDER BY r.job, r.started_at DESC, r.id DESC`
 	selectLeases = `SELECT job, expires_at, expires_at > now() FROM {schema}.leader_leases`
 )
 

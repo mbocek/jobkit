@@ -44,6 +44,8 @@ type Config struct {
 	// OnRun hears every run this process records, whether or not the store took it; nil hears
 	// nothing. It must not block.
 	OnRun func(Run)
+	// RunRetention is how long a job's runs are kept; zero keeps them 90 days.
+	RunRetention time.Duration
 }
 
 type Scheduler struct {
@@ -80,7 +82,7 @@ func New(cfg Config) *Scheduler {
 	return &Scheduler{
 		reg:      newRegistry(cfg.Catalog),
 		store:    cfg.Store,
-		rec:      newRecorder(cfg.Store, cfg.Host, log, cfg.OnRun),
+		rec:      newRecorder(cfg.Store, cfg.Host, log, cfg.OnRun, cfg.RunRetention),
 		settings: newSettingsCache(cfg.Store, log),
 		leaders:  leaders,
 		log:      log.With("component", "job_scheduler"),

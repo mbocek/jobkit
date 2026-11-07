@@ -184,3 +184,39 @@ func TestBeat_CancelledContextWritesNothing(t *testing.T) {
 	_, ok := memOverview(t, store).Statuses[recPoller]
 	require.False(t, ok)
 }
+
+type retentionStore struct {
+	nopStore
+	retentions chan time.Duration
+}
+
+func (s retentionStore) WriteRun(_ context.Context, _ jobs.Run, retention time.Duration) error {
+	s.retentions <- retention
+	return nil
+}
+
+func TestScheduler_DropsRunsOlderThanTheConfiguredRetention(t *testing.T) {
+	for name, tc := range map[string]struct {
+		configured, want time.Duration
+	}{
+		"configured": {7 * 24 * time.Hour, 7 * 24 * time.Hour},
+		"default":    {0, 90 * 24 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := retentionStore{retentions: make(chan time.Duration, 1)}
+				sched := jobs.New(jobs.Config{Catalog: schedulerDefinitions(), Store: store, RunRetention: tc.configured})
+				sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) error {
+					return nil
+				}}})
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() { sched.Run(ctx); close(done) }()
+
+				require.Equal(t, tc.want, received(t, store.retentions))
+				cancel()
+				<-done
+			})
+		})
+	}
+}

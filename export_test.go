@@ -28,7 +28,7 @@ var (
 )
 
 func NewRecorder(store Store, host string, log *slog.Logger) *Recorder {
-	return newRecorder(store, host, log, nil)
+	return newRecorder(store, host, log, nil, 0)
 }
 
 func (r *Recorder) Beat(ctx context.Context, key Key, err error) {
@@ -79,7 +79,7 @@ func NewScheduler(reg *Registry, store Store, leaders LeaderProvider, log *slog.
 	return &Scheduler{
 		reg:      reg,
 		store:    store,
-		rec:      newRecorder(store, "test", log, nil),
+		rec:      newRecorder(store, "test", log, nil, 0),
 		settings: newSettingsCache(store, log),
 		leaders:  leaders,
 		log:      log.With("component", "job_scheduler"),

@@ -171,7 +171,8 @@ The overview and the switches an admin page needs are methods on the `Scheduler`
 
 Each of them answers `ErrUnknownJob` for a key outside the catalog. A change applies on this
 replica at once and reaches the others with their next refresh, within 30 s. `by` names who made
-the change, as the application identifies its users; empty records nobody.
+the change, as the application identifies its users, in printable text of at most 200 characters
+(`ErrActorInvalid` otherwise); empty records nobody.
 
 `Liveness()` answers from memory, without the store, for a metrics scrape: per job this process
 registered, its last heartbeat or finished run here (the scheduler's start until it gives one), its
@@ -215,7 +216,7 @@ the core re-applies to the job's current default on every read (a change the job
 take, left by a release where it had another schedule type or looser bounds, does not apply).
 `SetPause` and `SetSchedule` stamp the time on the store's own clock and take `nil` to resume or
 reset. `WriteRun` stores the run, updates the job's status and drops its runs older than the
-retention in one step. `memstore` is the shortest complete implementation.
+retention (`Config.RunRetention`, 90 days unless set) in one step. `memstore` is the shortest complete implementation.
 
 **Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
 context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`

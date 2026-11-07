@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"sync"
@@ -21,9 +22,9 @@ const (
 	runWriteTimeout = 5 * time.Second
 	// beatWriteTimeout keeps a job that beats from parking on a saturated pool: a missed beat costs
 	// nothing the next one does not repair, a job stuck in it stops working.
-	beatWriteTimeout = 2 * time.Second
-	runRetention     = 90 * 24 * time.Hour
-	maxErrorLen      = 2000
+	beatWriteTimeout    = 2 * time.Second
+	defaultRunRetention = 90 * 24 * time.Hour
+	maxErrorLen         = 2000
 )
 
 type beatMark struct {
@@ -33,10 +34,11 @@ type beatMark struct {
 
 // recorder writes every job's heartbeats and runs to the store.
 type recorder struct {
-	store Store
-	host  string
-	log   *slog.Logger
-	onRun func(Run)
+	store     Store
+	host      string
+	log       *slog.Logger
+	onRun     func(Run)
+	retention time.Duration
 
 	mu    sync.Mutex
 	marks map[Key]beatMark
@@ -44,14 +46,15 @@ type recorder struct {
 	lastSign map[Key]time.Time
 }
 
-func newRecorder(store Store, host string, log *slog.Logger, onRun func(Run)) *recorder {
+func newRecorder(store Store, host string, log *slog.Logger, onRun func(Run), retention time.Duration) *recorder {
 	return &recorder{
-		store:    store,
-		host:     host,
-		log:      log.With("component", "job_recorder"),
-		onRun:    onRun,
-		marks:    map[Key]beatMark{},
-		lastSign: map[Key]time.Time{},
+		store:     store,
+		host:      host,
+		log:       log.With("component", "job_recorder"),
+		onRun:     onRun,
+		retention: cmp.Or(retention, defaultRunRetention),
+		marks:     map[Key]beatMark{},
+		lastSign:  map[Key]time.Time{},
 	}
 }
 
@@ -94,7 +97,7 @@ func (r *recorder) run(ctx context.Context, key Key, startedAt time.Time, items 
 	if r.onRun != nil {
 		r.onRun(run)
 	}
-	if writeErr := r.store.WriteRun(wctx, run, runRetention); writeErr != nil {
+	if writeErr := r.store.WriteRun(wctx, run, r.retention); writeErr != nil {
 		r.log.Warn("failed to record job run", "error", writeErr, "job", string(key))
 		return
 	}
