@@ -90,6 +90,7 @@ var publicAPI = []string{
 	"type Snapshot",
 	"type Status",
 	"type Store",
+	"var ErrActorInvalid",
 	"var ErrNothingDue",
 	"var ErrReasonInvalid",
 	"var ErrReasonRequired",

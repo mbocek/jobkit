@@ -21,13 +21,16 @@ type JobView struct {
 
 // Pause, Resume, SetSchedule and ResetSchedule store the change and apply it on this replica at
 // once; the other replicas pick it up on their next settings refresh. Pause returns the reason as
-// it was stored.
+// it was stored. by names who made the change, in the application's own terms; empty records nobody.
 func (s *Scheduler) Pause(ctx context.Context, key Key, reason, by string) (string, error) {
 	if _, ok := s.reg.definitionOf(key); !ok {
 		return "", ErrUnknownJob
 	}
 	reason, err := normalizePauseReason(reason)
 	if err != nil {
+		return "", err
+	}
+	if err := validateActor(by); err != nil {
 		return "", err
 	}
 	if _, err := s.store.SetPause(ctx, key, &Pause{Reason: reason, PausedBy: by}); err != nil {
@@ -59,6 +62,9 @@ func (s *Scheduler) SetSchedule(ctx context.Context, key Key, in ScheduleChange,
 	}
 	sched, err := validateSchedule(def, in)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateActor(by); err != nil {
 		return nil, err
 	}
 	if _, err := s.store.SetSchedule(ctx, key, &Override{Change: in, ChangedBy: by}); err != nil {

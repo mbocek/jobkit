@@ -92,6 +92,7 @@ func TestScheduler_PauseRefusesAnUnusableReasonAndChangesNothing(t *testing.T) {
 		"blank":             {"   ", jobs.ErrReasonRequired},
 		"too long":          {strings.Repeat("č", jobs.MaxPauseReasonLen+1), jobs.ErrReasonTooLong},
 		"control character": {"bad\x00reason", jobs.ErrReasonInvalid},
+		"invalid UTF-8":     {"bad\xffreason", jobs.ErrReasonInvalid},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -103,6 +104,29 @@ func TestScheduler_PauseRefusesAnUnusableReasonAndChangesNothing(t *testing.T) {
 				require.ErrorIs(t, err, tc.want)
 				require.False(t, h.settings.Paused(testInterval))
 				require.Nil(t, h.view(t, testInterval).Pause)
+			})
+		})
+	}
+}
+
+func TestScheduler_RefusesAnUnprintableActorAndChangesNothing(t *testing.T) {
+	for name, by := range map[string]string{
+		"invalid UTF-8":     "admin\xff",
+		"control character": "admin\x00",
+		"too long":          strings.Repeat("a", 201),
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newAdminHarness(t)
+
+				_, pauseErr := h.sched.Pause(t.Context(), testInterval, "maintenance", by)
+				_, scheduleErr := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, by)
+
+				require.ErrorIs(t, pauseErr, jobs.ErrActorInvalid)
+				require.ErrorIs(t, scheduleErr, jobs.ErrActorInvalid)
+				view := h.view(t, testInterval)
+				require.Nil(t, view.Pause)
+				require.False(t, view.ScheduleOverridden)
 			})
 		})
 	}

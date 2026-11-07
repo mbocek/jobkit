@@ -198,3 +198,22 @@ func TestScheduler_RunAtStartCountsTheIntervalFromTheCycleStart(t *testing.T) {
 		require.Equal(t, 20*time.Second, received(t, starts).Sub(first), "every cycle starts an interval after the one before")
 	})
 }
+
+func TestScheduler_ShutdownDuringTheStartupLoadStartsNoJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var cycles atomic.Int32
+		sched := jobs.New(jobs.Config{Store: &flakyStore{}, Log: slog.New(slog.DiscardHandler), Catalog: []jobs.Definition{
+			{Key: "eager", Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
+		}})
+		sched.Register(jobs.Job{Key: "eager", Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) error {
+			cycles.Add(1)
+			return nil
+		}}})
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+
+		sched.Run(ctx)
+
+		require.Zero(t, cycles.Load(), "a cycle on a dead context records nothing but a spurious interruption")
+	})
+}

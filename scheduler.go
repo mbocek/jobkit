@@ -134,6 +134,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 	started := time.Now()
 	s.started.Store(&started)
 	s.settings.loadAtStartup(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	var wg sync.WaitGroup
 	wg.Go(func() { s.settings.runRefresh(ctx) })
 	for _, sj := range s.jobs {
