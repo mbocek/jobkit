@@ -170,6 +170,11 @@ Each of them answers `ErrUnknownJob` for a key outside the catalog. A change app
 replica at once and reaches the others with their next refresh, within 30 s. `by` names who made
 the change, as the application identifies its users; empty records nobody.
 
+`Liveness()` answers from memory, without the store, for a metrics scrape: per job this process
+registered, its last heartbeat or finished run here (the scheduler's start until it gives one), its
+`MaxSilence` as stretched by an override, and whether it is paused. `Config.OnRun` hears every run
+as it is recorded, whether or not the store took it, for a counter.
+
 `JobView.Health` is one of:
 
 | Health | Meaning |

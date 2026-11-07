@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Job is a runner for one entry of the catalog, which alone defines the job.
@@ -39,6 +40,9 @@ type Config struct {
 	Leaders LeaderProvider // nil runs every leader-elected job in this process
 	Host    string
 	Log     *slog.Logger // nil logs through slog.Default
+	// OnRun hears every run this process records, whether or not the store took it; nil hears
+	// nothing. It must not block.
+	OnRun func(Run)
 }
 
 type Scheduler struct {
@@ -50,6 +54,7 @@ type Scheduler struct {
 	log      *slog.Logger
 	jobs     []scheduledJob
 	running  atomic.Bool
+	started  atomic.Pointer[time.Time]
 }
 
 type scheduledJob struct {
@@ -76,7 +81,7 @@ func New(cfg Config) *Scheduler {
 	return &Scheduler{
 		reg:      newRegistry(cfg.Catalog),
 		store:    cfg.Store,
-		rec:      newRecorder(cfg.Store, cfg.Host, log),
+		rec:      newRecorder(cfg.Store, cfg.Host, log, cfg.OnRun),
 		settings: newSettingsCache(cfg.Store, log),
 		leaders:  leaders,
 		log:      log.With("component", "job_scheduler"),
@@ -123,6 +128,8 @@ func (s *Scheduler) Run(ctx context.Context) {
 	if !s.running.CompareAndSwap(false, true) {
 		panic("jobs: Run called twice")
 	}
+	started := time.Now()
+	s.started.Store(&started)
 	s.settings.loadAtStartup(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.settings.runRefresh(ctx) })
