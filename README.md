@@ -119,8 +119,9 @@ runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Po
   move the time after today's run; any other calendar fires at each occurrence.
 - Without `CatchUp`, an occurrence that falls while no replica runs the job is skipped; the run
   cut short by a shutdown reads as `failing` until the next one.
-- A panic in `Do` is recorded as a failed run and the job goes on; a runner of its own that panics
-  stops until its next leadership term or restart. Neither takes the process down.
+- A panic in `Do` is recorded as a failed run and the job goes on. A runner of its own that panics
+  starts again 30 s later, the pause doubling with each panic up to 10 min; a leader-elected one
+  keeps its lease meanwhile. Neither takes the process down.
 - A paused job beats, so it does not read as stale once resumed.
 
 A job that keeps its own loop (its own back-off, several workers per replica) is its own `Runner`.

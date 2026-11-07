@@ -153,17 +153,35 @@ func (s *Scheduler) run(ctx context.Context, sj scheduledJob) {
 	s.runTerm(ctx, sj)
 }
 
-// runTerm keeps a runner's panic inside the job: it stops until the next term or restart, and its
-// silence reads as stale, instead of taking the HTTP server down with it.
+const (
+	firstPanicRestart = 30 * time.Second
+	maxPanicRestart   = 10 * time.Minute
+)
+
+// runTerm keeps a runner's panic inside the job, instead of taking the HTTP server down with it,
+// and restarts the runner after a pause that doubles with every panic. A leader-elected job keeps
+// its lease meanwhile: one bug fails on every replica alike, so handing it over gains nothing.
 func (s *Scheduler) runTerm(ctx context.Context, sj scheduledJob) {
 	log := s.log.With("job", string(sj.def.Key))
 	log.Info("job started")
-	defer func() {
-		if r := recover(); r != nil {
-			log.Error("job panicked and stopped", "panic", r, "stack", string(debug.Stack()))
+	defer log.Info("job stopped")
+	restartIn := firstPanicRestart
+	for s.runRecovered(ctx, sj, log) {
+		log.Error("job panicked; restarting it", "restart_in", restartIn)
+		if !sleepUnlessChanged(ctx, restartIn, nil) {
 			return
 		}
-		log.Info("job stopped")
+		restartIn = min(2*restartIn, maxPanicRestart)
+	}
+}
+
+func (s *Scheduler) runRecovered(ctx context.Context, sj scheduledJob, log *slog.Logger) (panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("job panicked", "panic", r, "stack", string(debug.Stack()))
+			panicked = true
+		}
 	}()
 	sj.runner.Run(ctx, Handle{def: sj.def, rec: s.rec, settings: s.settings, log: log})
+	return false
 }

@@ -39,10 +39,12 @@ func TestScheduler_APanickingCycleIsAFailedRunAndTheJobGoesOn(t *testing.T) {
 	})
 }
 
-func TestScheduler_APanickingRunnerStopsOnlyItsOwnJob(t *testing.T) {
+func TestScheduler_APanickingRunnerRestartsLaterAndLeavesTheOtherJobsAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		var starts atomic.Int32
 		h.sched.Register(jobs.Job{Key: schedShift, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {
+			starts.Add(1)
 			panic("own loop broke")
 		})})
 		var cycles atomic.Int32
@@ -54,6 +56,14 @@ func TestScheduler_APanickingRunnerStopsOnlyItsOwnJob(t *testing.T) {
 
 		time.Sleep(20 * time.Second)
 		settled(t, func() bool { return cycles.Load() == 1 }, "the other jobs keep running")
+		require.Equal(t, int32(1), starts.Load(), "no restart before the first pause has passed")
+
+		time.Sleep(10 * time.Second)
+		settled(t, func() bool { return starts.Load() == 2 }, "restarted 30 s after the panic")
+		time.Sleep(59 * time.Second)
+		require.Equal(t, int32(2), starts.Load(), "the next pause is twice as long")
+		time.Sleep(time.Second)
+		settled(t, func() bool { return starts.Load() == 3 }, "restarted a minute after the second panic")
 	})
 }
 
