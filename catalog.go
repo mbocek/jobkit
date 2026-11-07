@@ -79,9 +79,8 @@ type Definition struct {
 	MaxSilence    time.Duration
 	// Editable lets an admin override Schedule, which must then be an Editable schedule.
 	Editable bool
-	// CatchUp runs a Daily or Monthly occurrence missed by at most this long when a term starts, so
-	// Do must be safe to repeat. An occurrence skipped while paused leaves no record either, so a
-	// restart within the window after a resume runs it.
+	// CatchUp runs a Daily or Monthly occurrence missed by at most this long when a term starts or
+	// the job is resumed, so Do must be safe to repeat.
 	CatchUp time.Duration
 
 	// fixedSilence keeps MaxSilence when the interval grows: the runner beats on its own clock.

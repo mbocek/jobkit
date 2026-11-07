@@ -75,7 +75,7 @@ func TestWaitForOccurrence_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{})
+			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{}, nil)
 			fired <- at
 		}()
 		synctest.Wait()
@@ -94,7 +94,7 @@ func TestWaitForOccurrence_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{})
+			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{}, nil)
 			fired <- at
 		}()
 		synctest.Wait()

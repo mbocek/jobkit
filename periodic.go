@@ -131,44 +131,54 @@ func (c *cycler) cycleUnlessPaused(ctx context.Context) {
 }
 
 // calendarLoop seeds lastFired from the store, so the once-a-day (month) guard survives a restart
-// or a leadership handover.
+// or a leadership handover. lastFired is the last run, never an occurrence skipped while paused.
 func (c *cycler) calendarLoop(ctx context.Context) {
 	job := c.job
 	lastFired, err := job.lastRun(ctx)
 	if err != nil {
 		job.Log().Warn("could not read the job's last run; a time moved later today may run it again", "error", err)
 	}
-	if missed, ok := c.missedOccurrence(lastFired, err == nil); ok {
-		lastFired = missed
-		c.fireUnlessPaused(ctx, missed)
-	}
+	// Without a readable record nothing is owed: the occurrence may have run.
+	recordKnown := err == nil
+	owesCatchUp := recordKnown
 	for {
+		if owesCatchUp && !job.Paused() {
+			owesCatchUp = false
+			if missed, ok := c.missedOccurrence(lastFired); ok {
+				job.Log().Warn("catching up a missed job run", "occurrence", missed)
+				lastFired, recordKnown = missed, true
+				c.cycle(ctx, missed)
+			}
+		}
 		job.Beat(ctx, nil)
 		job.Log().Info("scheduled next job run", "next_run_at", nextOccurrence(calendarOf(job), time.Now(), lastFired))
-		fired, ok := waitForOccurrence(ctx, job, lastFired)
+		var resumed func() bool
+		if owesCatchUp {
+			resumed = func() bool { return !job.Paused() }
+		}
+		fired, ok := waitForOccurrence(ctx, job, lastFired, resumed)
 		if !ok {
 			return
 		}
-		lastFired = fired
-		c.fireUnlessPaused(ctx, fired)
+		if fired.IsZero() {
+			continue
+		}
+		if job.Paused() {
+			job.Log().Warn("job run skipped: the job is paused", "occurrence", fired)
+			owesCatchUp = recordKnown
+			continue
+		}
+		lastFired, recordKnown = fired, true
+		c.cycle(ctx, fired)
 	}
 }
 
-func (c *cycler) fireUnlessPaused(ctx context.Context, occurrence time.Time) {
-	if c.job.Paused() {
-		c.job.Log().Warn("job run skipped: the job is paused", "occurrence", occurrence)
-		return
-	}
-	c.cycle(ctx, occurrence)
-}
-
-// missedOccurrence is this period's occurrence when it has passed within the job's CatchUp
-// window and no run of this period is on record: a deploy, crash or lost lease at that moment.
-// Without a readable record nothing is caught up, since it may have run.
-func (c *cycler) missedOccurrence(lastFired time.Time, recordRead bool) (time.Time, bool) {
+// missedOccurrence is this period's occurrence when it has passed within the job's CatchUp window
+// and no run of this period is on record: a deploy, crash, lost lease or pause at that moment.
+func (c *cycler) missedOccurrence(lastFired time.Time) (time.Time, bool) {
 	window := c.job.def.CatchUp
 	period, ok := calendarOf(c.job).(oncePerPeriod)
-	if window <= 0 || !ok || !recordRead {
+	if window <= 0 || !ok {
 		return time.Time{}, false
 	}
 	now := time.Now()
@@ -179,7 +189,6 @@ func (c *cycler) missedOccurrence(lastFired time.Time, recordRead bool) (time.Ti
 	if !lastFired.IsZero() && period.samePeriod(due, lastFired) {
 		return time.Time{}, false
 	}
-	c.job.Log().Warn("catching up a missed job run", "occurrence", due)
 	return due, true
 }
 
@@ -224,11 +233,14 @@ func waitForInterval(ctx context.Context, job Handle, since time.Time) bool {
 
 // waitForOccurrence returns the occurrence it woke for, not the wake time: a wake delayed past
 // midnight still belongs to the day before. Only an occurrence that falls while it waits fires; an
-// earlier time set mid-wait is not caught up.
-func waitForOccurrence(ctx context.Context, job Handle, lastFired time.Time) (time.Time, bool) {
+// earlier time set mid-wait is not caught up. It returns a zero time once a non-nil until holds.
+func waitForOccurrence(ctx context.Context, job Handle, lastFired time.Time, until func() bool) (time.Time, bool) {
 	anchor := time.Now()
 	for {
 		changed := job.Changed()
+		if until != nil && until() {
+			return time.Time{}, true
+		}
 		next := nextOccurrence(calendarOf(job), anchor, lastFired)
 		now := time.Now()
 		if !next.IsZero() && !next.After(now) {

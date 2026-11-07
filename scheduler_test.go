@@ -88,7 +88,7 @@ func (s *recordingStore) pause(key jobs.Key) {
 func (s *recordingStore) Settings(context.Context) (jobs.Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return jobs.Settings{Paused: s.paused, Schedules: maps.Clone(s.schedules)}, nil
+	return jobs.Settings{Paused: maps.Clone(s.paused), Schedules: maps.Clone(s.schedules)}, nil
 }
 
 func (s *recordingStore) SetSchedule(_ context.Context, key jobs.Key, o *jobs.Override) (bool, error) {

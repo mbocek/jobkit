@@ -174,3 +174,74 @@ func TestHealthOf_AnInterruptedCalendarRunIsFailing(t *testing.T) {
 	require.Equal(t, jobs.HealthFailing, jobs.HealthOf(def, true, status, interrupted, healthNow),
 		"the day's work waits for tomorrow's occurrence")
 }
+
+func TestCatchUp_AResumeWithinTheWindowRunsTheOccurrenceSkippedWhilePaused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loc := berlin(t)
+		h := newHarness(t, time.Date(2026, 10, 29, 3, 59, 0, 0, loc))
+		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
+		h.store.pause(schedCatch)
+		fired := make(chan time.Time, 2)
+		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+			fired <- cycle.At
+			return nil
+		}}})
+		h.start(t)
+
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		require.Empty(t, fired, "paused at 04:00")
+		_, err := h.sched.Resume(t.Context(), schedCatch)
+		require.NoError(t, err)
+
+		require.WithinDuration(t, time.Date(2026, 10, 29, 4, 0, 0, 0, loc), received(t, fired), 0)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		require.Empty(t, fired, "the caught-up occurrence does not fire a second time")
+	})
+}
+
+func TestCatchUp_AResumeAfterTheWindowWaitsForTheNextOccurrence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loc := berlin(t)
+		h := newHarness(t, time.Date(2026, 10, 29, 3, 59, 0, 0, loc))
+		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
+		h.store.pause(schedCatch)
+		fired := make(chan time.Time, 2)
+		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+			fired <- cycle.At
+			return nil
+		}}})
+		h.start(t)
+
+		time.Sleep(3 * time.Hour)
+		_, err := h.sched.Resume(t.Context(), schedCatch)
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Empty(t, fired, "04:00 is more than the 2 h window ago")
+
+		time.Sleep(22 * time.Hour)
+		require.WithinDuration(t, time.Date(2026, 10, 30, 4, 0, 0, 0, loc), received(t, fired), 0)
+	})
+}
+
+func TestCatchUp_AJobPausedAtStartRunsTheMissedOccurrenceOnResume(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loc := berlin(t)
+		h := newHarness(t, time.Date(2026, 10, 29, 4, 0, 20, 0, loc))
+		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
+		h.store.pause(schedCatch)
+		fired := make(chan time.Time, 2)
+		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+			fired <- cycle.At
+			return nil
+		}}})
+		h.start(t)
+		time.Sleep(10 * time.Minute)
+
+		_, err := h.sched.Resume(t.Context(), schedCatch)
+		require.NoError(t, err)
+
+		require.WithinDuration(t, time.Date(2026, 10, 29, 4, 0, 0, 0, loc), received(t, fired), 0)
+	})
+}

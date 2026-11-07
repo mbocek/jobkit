@@ -63,9 +63,9 @@ A `Definition` is the job as the application knows it, whether or not this proce
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
 - `CatchUp` runs a `Daily` or `Monthly` occurrence that was missed by at most this long, at the
-  start of a leadership term: a deploy, crash or lost lease at that moment would otherwise push the
-  work to the next day (month). `Do` must then be safe to repeat for one occurrence. Zero catches
-  nothing up.
+  start of a leadership term or when the job is resumed: a deploy, crash, lost lease or pause at
+  that moment would otherwise push the work to the next day (month). `Do` must then be safe to
+  repeat for one occurrence. Zero catches nothing up.
 - `Editable` lets an admin override the schedule, which must then implement `jobs.Editable`:
   `Interval`, `Daily` and `Monthly` do, a cron schedule does not. An `Interval`'s
   `Min`, `Max` and `Step` bound its override (zero `Max` is unbounded, zero `Step` any whole
