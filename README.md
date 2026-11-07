@@ -19,6 +19,12 @@ test an implementation runs against; the Postgres implementations beside it pass
 
 ## Use
 
+The module is `github.com/edumeal/edumeal-api/pkg/jobs`, inside the private `edumeal-api`
+repository: another repository fetches it with `GOPRIVATE=github.com/edumeal/*` and a tag named
+`pkg/jobs/vX.Y.Z`; edumeal itself takes it through a `replace` to `./pkg/jobs`. Only the
+integration tests use `testcontainers` (and Docker); a consumer that does not run them never
+builds it.
+
 `example_test.go` is the smallest complete program and is compiled and run with the tests.
 
 ```go

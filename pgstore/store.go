@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 type Store struct {

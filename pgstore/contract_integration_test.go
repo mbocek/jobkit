@@ -1,36 +1,19 @@
 //go:build integration
 
-package storetest_test
+package pgstore_test
 
 import (
 	"cmp"
 	"context"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/internal/pgtest"
-	"edumeal-api/pkg/jobs/pgstore"
-	"edumeal-api/pkg/jobs/storetest"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs/storetest"
 )
-
-var pool *pgxpool.Pool
-
-func TestMain(m *testing.M) {
-	ctx := context.Background()
-	p, stop, err := pgtest.Start(ctx)
-	if err != nil {
-		panic(err)
-	}
-	pool = p
-	code := m.Run()
-	stop()
-	os.Exit(code)
-}
 
 func TestPostgresStoreContract(t *testing.T) {
 	storetest.Run(t, emptyStoreIn(""))

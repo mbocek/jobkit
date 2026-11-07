@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/memstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
 )
 
 // A process that runs one cleanup job: a catalog entry, a store, the scheduler, and one Register.

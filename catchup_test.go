@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 // startCatchUpJob starts key at `at` with lastRun on record and returns the occurrences it fires

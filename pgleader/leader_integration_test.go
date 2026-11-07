@@ -15,11 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/internal/pgtest"
-	"edumeal-api/pkg/jobs/leadertest"
-	"edumeal-api/pkg/jobs/pgleader"
-	"edumeal-api/pkg/jobs/pgstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/internal/pgtest"
+	"github.com/edumeal/edumeal-api/pkg/jobs/leadertest"
+	"github.com/edumeal/edumeal-api/pkg/jobs/pgleader"
+	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
 )
 
 var pool *pgxpool.Pool

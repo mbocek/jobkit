@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 var healthNow = time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)

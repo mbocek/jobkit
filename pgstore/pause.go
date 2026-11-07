@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 // SetPause stamps paused_at on the database clock; pausing a paused job replaces its reason.

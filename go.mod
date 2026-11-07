@@ -1,4 +1,4 @@
-module edumeal-api/pkg/jobs
+module github.com/edumeal/edumeal-api/pkg/jobs
 
 go 1.27.1
 

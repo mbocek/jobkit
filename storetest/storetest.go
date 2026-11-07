@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 const (

@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 func livenessOf(t *testing.T, sched *jobs.Scheduler, key jobs.Key) jobs.Liveness {

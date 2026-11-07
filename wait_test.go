@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 // travelTo moves a synctest bubble's clock, which starts at midnight UTC on 1 January 2000, to at.

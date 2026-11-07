@@ -2,7 +2,7 @@
 
 package pgstore_test
 
-import "edumeal-api/pkg/jobs"
+import "github.com/edumeal/edumeal-api/pkg/jobs"
 
 const (
 	keyNotificationScheduler jobs.Key = "notification_scheduler"

@@ -1,8 +1,8 @@
 package pgstore_test
 
 import (
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/pgstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
 )
 
 var _ jobs.Store = (*pgstore.Store)(nil)

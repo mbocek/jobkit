@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 type Store struct {

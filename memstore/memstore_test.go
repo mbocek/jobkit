@@ -3,9 +3,9 @@ package memstore_test
 import (
 	"testing"
 
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/memstore"
-	"edumeal-api/pkg/jobs/storetest"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs/storetest"
 )
 
 var _ jobs.Store = (*memstore.Store)(nil)

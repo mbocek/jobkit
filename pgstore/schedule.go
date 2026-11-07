@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
 )
 
 // SetSchedule stamps changed_at on the database clock; a second change replaces the first.

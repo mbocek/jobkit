@@ -11,8 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/memstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
 )
 
 func TestScheduler_APanickingCycleIsAFailedRunAndTheJobGoesOn(t *testing.T) {

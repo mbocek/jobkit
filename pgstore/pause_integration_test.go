@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"edumeal-api/pkg/jobs"
-	"edumeal-api/pkg/jobs/pgstore"
+	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
 )
 
 func truncatePauses(t *testing.T) {
