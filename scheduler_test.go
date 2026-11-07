@@ -114,6 +114,9 @@ func (s *recordingStore) SetPause(_ context.Context, key jobs.Key, p *jobs.Pause
 		delete(s.paused, key)
 		return wasPaused, nil
 	}
+	if s.paused == nil {
+		s.paused = map[jobs.Key]bool{}
+	}
 	s.paused[key] = true
 	return !wasPaused, nil
 }

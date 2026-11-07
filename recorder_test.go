@@ -220,3 +220,31 @@ func TestScheduler_DropsRunsOlderThanTheConfiguredRetention(t *testing.T) {
 		})
 	}
 }
+
+// cancelAwareStore refuses a write on an ended context, as a database driver does.
+type cancelAwareStore struct {
+	nopStore
+	runs chan jobs.Run
+}
+
+func (s cancelAwareStore) WriteRun(ctx context.Context, run jobs.Run, _ time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.runs <- run
+	return nil
+}
+
+func TestRecorder_WritesARunCutShortByTheEndOfItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := cancelAwareStore{runs: make(chan jobs.Run, 1)}
+		rec := jobs.NewRecorder(store, "host-1", slog.New(slog.DiscardHandler))
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		rec.RecordRun(ctx, "statements", time.Now(), context.Canceled)
+
+		require.Equal(t, jobs.RunInterrupted, received(t, store.runs).Status,
+			"the work happened; a shutdown must not erase its record")
+	})
+}

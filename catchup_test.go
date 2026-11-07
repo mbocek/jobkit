@@ -245,3 +245,21 @@ func TestCatchUp_AJobPausedAtStartRunsTheMissedOccurrenceOnResume(t *testing.T) 
 		require.WithinDuration(t, time.Date(2026, 10, 29, 4, 0, 0, 0, loc), received(t, fired), 0)
 	})
 }
+
+func TestCatchUp_AJobPausedOverItsOccurrenceRunsItOnResume(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loc := berlin(t)
+		h, fired := startCatchUpJob(t, schedCatch, time.Date(2026, 10, 29, 3, 50, 0, 0, loc), time.Date(2026, 10, 28, 4, 0, 1, 0, loc), nil)
+		time.Sleep(5 * time.Minute)
+		_, err := h.sched.Pause(t.Context(), schedCatch, "maintenance", "")
+		require.NoError(t, err)
+
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		require.Empty(t, fired, "paused at 04:00")
+		_, err = h.sched.Resume(t.Context(), schedCatch)
+		require.NoError(t, err)
+
+		require.WithinDuration(t, time.Date(2026, 10, 29, 4, 0, 0, 0, loc), received(t, fired), 0)
+	})
+}
