@@ -22,7 +22,9 @@ const (
 type settings struct {
 	paused    map[Key]bool
 	schedules map[Key]ScheduleChange
-	replaced  chan struct{} // closed when a newer snapshot takes this one's place
+	// unknown pauses every job: the stored pauses could not be read at startup.
+	unknown  bool
+	replaced chan struct{} // closed when a newer snapshot takes this one's place
 }
 
 func newSettings(paused map[Key]bool, schedules map[Key]ScheduleChange) *settings {
@@ -46,7 +48,8 @@ func newSettingsCache(store Store, log *slog.Logger) *settingsCache {
 }
 
 func (c *settingsCache) paused(key Key) bool {
-	return c.current.Load().paused[key]
+	current := c.current.Load()
+	return current.unknown || current.paused[key]
 }
 
 // scheduleFor is the schedule in force for def: the admin's override, or def's own.
@@ -116,7 +119,7 @@ func (c *settingsCache) refresh(ctx context.Context) error {
 	current := c.current.Load()
 	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next
 	// refresh picks the whole set up again.
-	unchanged := maps.Equal(current.paused, stored.Paused) && maps.Equal(current.schedules, stored.Schedules)
+	unchanged := !current.unknown && maps.Equal(current.paused, stored.Paused) && maps.Equal(current.schedules, stored.Schedules)
 	if current != seen || unchanged {
 		c.mu.Unlock()
 		return nil
@@ -127,8 +130,9 @@ func (c *settingsCache) refresh(ctx context.Context) error {
 	return nil
 }
 
-// loadAtStartup retries because what it loads is what every job reads before its first cycle, and
-// an empty set would let a paused job run until the next refresh.
+// loadAtStartup retries because what it loads is what every job reads before its first cycle. When
+// it still fails every job counts as paused until a refresh succeeds: an empty set would let a
+// paused job run.
 func (c *settingsCache) loadAtStartup(ctx context.Context) {
 	var err error
 	for range startupRefreshTries {
@@ -141,7 +145,15 @@ func (c *settingsCache) loadAtStartup(ctx context.Context) {
 		case <-time.After(startupRefreshPause):
 		}
 	}
-	c.log.Error("could not load job pauses and schedules at startup; defaults apply until the next refresh", "error", err)
+	if ctx.Err() != nil {
+		return
+	}
+	c.mu.Lock()
+	unknown := newSettings(nil, nil)
+	unknown.unknown = true
+	c.replaceLocked(unknown)
+	c.mu.Unlock()
+	c.log.Error("could not load job pauses and schedules at startup; every job waits for the next refresh", "error", err)
 }
 
 func (c *settingsCache) runRefresh(ctx context.Context) {

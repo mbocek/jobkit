@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,8 @@ const (
 	schedZero   jobs.Key = "sched_zero"
 	schedPtr    jobs.Key = "sched_pointer"
 	schedNever  jobs.Key = "sched_exhausted"
+	schedCatch  jobs.Key = "sched_catch_up"
+	schedMonth  jobs.Key = "sched_monthly_catch_up"
 )
 
 func schedulerDefinitions() []jobs.Definition {
@@ -37,6 +40,8 @@ func schedulerDefinitions() []jobs.Definition {
 		{Key: schedZero, Kind: jobs.KindPoller, Schedule: jobs.Interval{}, MaxSilence: 5 * time.Minute},
 		{Key: schedPtr, Kind: jobs.KindPoller, Schedule: &jobs.Interval{Every: time.Minute}, MaxSilence: 5 * time.Minute},
 		{Key: schedNever, Kind: jobs.KindRun, Schedule: exhausted{}, MaxSilence: 26 * time.Hour},
+		{Key: schedCatch, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour, Editable: true, CatchUp: 2 * time.Hour},
+		{Key: schedMonth, Kind: jobs.KindRun, Schedule: jobs.Monthly{Day: 2, Hour: 1, Zone: pragueZone}, MaxSilence: 26 * time.Hour, CatchUp: 6 * time.Hour},
 	}
 }
 
@@ -44,10 +49,19 @@ func schedulerDefinitions() []jobs.Definition {
 // a heartbeat or as a run.
 type recordingStore struct {
 	nopStore
-	mu     sync.Mutex
-	beats  []jobs.Beat
-	runs   []jobs.Run
-	paused map[jobs.Key]bool
+	mu         sync.Mutex
+	beats      []jobs.Beat
+	runs       []jobs.Run
+	paused     map[jobs.Key]bool
+	schedules  map[jobs.Key]jobs.ScheduleChange
+	lastRun    time.Time
+	lastRunErr error
+}
+
+func (s *recordingStore) LastRunAt(context.Context, jobs.Key) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastRun, s.lastRunErr
 }
 
 func (s *recordingStore) WriteBeat(_ context.Context, b jobs.Beat) error {
@@ -61,6 +75,9 @@ func (s *recordingStore) WriteRun(_ context.Context, run jobs.Run, _ time.Durati
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.runs = append(s.runs, run)
+	if run.Status != jobs.RunInterrupted {
+		s.lastRun = run.StartedAt
+	}
 	return nil
 }
 
@@ -73,7 +90,22 @@ func (s *recordingStore) pause(key jobs.Key) {
 func (s *recordingStore) Settings(context.Context) (jobs.Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return jobs.Settings{Paused: s.paused, Schedules: map[jobs.Key]jobs.ScheduleChange{}}, nil
+	return jobs.Settings{Paused: s.paused, Schedules: maps.Clone(s.schedules)}, nil
+}
+
+func (s *recordingStore) SetSchedule(_ context.Context, key jobs.Key, o *jobs.Override) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.schedules == nil {
+		s.schedules = map[jobs.Key]jobs.ScheduleChange{}
+	}
+	_, had := s.schedules[key]
+	if o == nil {
+		delete(s.schedules, key)
+		return had, nil
+	}
+	s.schedules[key] = o.Change
+	return !had, nil
 }
 
 func (s *recordingStore) SetPause(_ context.Context, key jobs.Key, p *jobs.Pause) (bool, error) {
@@ -262,7 +294,8 @@ func TestScheduler_JobPausedBeforeARestartSkipsItsFirstCycle(t *testing.T) {
 		synctest.Wait()
 		require.Zero(t, cycles.Load())
 		beats, runs := h.store.snapshot()
-		require.Empty(t, beats, "a paused poller does not beat")
+		require.Len(t, beats, 1, "a paused job beats, or it reads as stale once resumed")
+		require.False(t, beats[0].Failed)
 		require.Empty(t, runs)
 
 		_, err := h.sched.Resume(t.Context(), schedPoller)

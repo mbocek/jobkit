@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"time"
 )
 
@@ -106,10 +107,10 @@ type cycler struct {
 
 // intervalLoop waits with wait, which returns false once ctx ends.
 func (c *cycler) intervalLoop(ctx context.Context, runAtStart bool, wait func(since time.Time) bool) {
+	since := time.Now()
 	if runAtStart {
 		c.cycleUnlessPaused(ctx)
 	}
-	since := time.Now()
 	for {
 		if !wait(since) {
 			return
@@ -119,8 +120,11 @@ func (c *cycler) intervalLoop(ctx context.Context, runAtStart bool, wait func(si
 	}
 }
 
+// cycleUnlessPaused beats for a paused job: the pause is deliberate silence, and a job resumed
+// after days must not read as stale until its next cycle.
 func (c *cycler) cycleUnlessPaused(ctx context.Context) {
 	if c.job.Paused() {
+		c.job.Beat(ctx, nil)
 		return
 	}
 	c.cycle(ctx, time.Time{})
@@ -134,6 +138,10 @@ func (c *cycler) calendarLoop(ctx context.Context) {
 	if err != nil {
 		job.Log().Warn("could not read the job's last run; a time moved later today may run it again", "error", err)
 	}
+	if missed, ok := c.missedOccurrence(lastFired, err == nil); ok {
+		lastFired = missed
+		c.fireUnlessPaused(ctx, missed)
+	}
 	for {
 		job.Beat(ctx, nil)
 		job.Log().Info("scheduled next job run", "next_run_at", nextOccurrence(calendarOf(job), time.Now(), lastFired))
@@ -142,20 +150,57 @@ func (c *cycler) calendarLoop(ctx context.Context) {
 			return
 		}
 		lastFired = fired
-		if job.Paused() {
-			job.Log().Warn("job run skipped: the job is paused", "occurrence", fired)
-			continue
-		}
-		c.cycle(ctx, fired)
+		c.fireUnlessPaused(ctx, fired)
 	}
+}
+
+func (c *cycler) fireUnlessPaused(ctx context.Context, occurrence time.Time) {
+	if c.job.Paused() {
+		c.job.Log().Warn("job run skipped: the job is paused", "occurrence", occurrence)
+		return
+	}
+	c.cycle(ctx, occurrence)
+}
+
+// missedOccurrence is this period's occurrence when it has passed within the job's CatchUp
+// window and no run of this period is on record: a deploy, crash or lost lease at that moment.
+// Without a readable record nothing is caught up, since it may have run.
+func (c *cycler) missedOccurrence(lastFired time.Time, recordRead bool) (time.Time, bool) {
+	window := c.job.def.CatchUp
+	period, ok := calendarOf(c.job).(oncePerPeriod)
+	if window <= 0 || !ok || !recordRead {
+		return time.Time{}, false
+	}
+	now := time.Now()
+	due := period.occurrenceIn(now)
+	if due.After(now) || now.Sub(due) > window {
+		return time.Time{}, false
+	}
+	if !lastFired.IsZero() && period.samePeriod(due, lastFired) {
+		return time.Time{}, false
+	}
+	c.job.Log().Warn("catching up a missed job run", "occurrence", due)
+	return due, true
 }
 
 func (c *cycler) cycle(ctx context.Context, at time.Time) {
 	started := time.Now()
 	var count cycleCount
-	err := c.do(ctx, Cycle{At: at, Schedule: c.job.Schedule(), First: c.first, count: &count})
+	err := c.doRecovered(ctx, Cycle{At: at, Schedule: c.job.Schedule(), First: c.first, count: &count})
 	c.first = false
 	c.job.record(ctx, started, count.items, err)
+}
+
+// doRecovered turns a panic into the cycle's error: the jobs share a process with the HTTP
+// server, and one job's nil map must not take the service down with it.
+func (c *cycler) doRecovered(ctx context.Context, cycle Cycle) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.job.Log().Error("job cycle panicked", "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("jobs: cycle panicked: %v", r)
+		}
+	}()
+	return c.do(ctx, cycle)
 }
 
 func calendarOf(job Handle) Calendar {

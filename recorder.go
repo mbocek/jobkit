@@ -19,8 +19,11 @@ const (
 const (
 	beatWriteEvery  = time.Minute
 	runWriteTimeout = 5 * time.Second
-	runRetention    = 90 * 24 * time.Hour
-	maxErrorLen     = 2000
+	// beatWriteTimeout keeps a job that beats from parking on a saturated pool: a missed beat costs
+	// nothing the next one does not repair, a job stuck in it stops working.
+	beatWriteTimeout = 2 * time.Second
+	runRetention     = 90 * 24 * time.Hour
+	maxErrorLen      = 2000
 )
 
 type beatMark struct {
@@ -57,7 +60,9 @@ func (r *recorder) beat(ctx context.Context, key Key, err error) {
 		return
 	}
 	beat := Beat{Job: key, At: now, Host: r.host, Failed: failed, Error: truncateError(err)}
-	if writeErr := r.store.WriteBeat(ctx, beat); writeErr != nil {
+	wctx, cancel := context.WithTimeout(ctx, beatWriteTimeout)
+	defer cancel()
+	if writeErr := r.store.WriteBeat(wctx, beat); writeErr != nil {
 		r.log.Warn("failed to record job heartbeat", "error", writeErr, "job", string(key))
 		return
 	}

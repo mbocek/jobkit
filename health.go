@@ -23,18 +23,25 @@ func healthOf(def Definition, started bool, status *Status, lastRun *Run, now ti
 	if now.Sub(status.LastBeatAt) > def.MaxSilence {
 		return HealthStale
 	}
-	if isFailing(def.Kind, status, lastRun) {
+	if isFailing(def, status, lastRun) {
 		return HealthFailing
 	}
 	return HealthOK
 }
 
-func isFailing(kind Kind, status *Status, lastRun *Run) bool {
-	if kind == KindRun {
-		return lastRun != nil && lastRun.Status == RunFailed
+func isFailing(def Definition, status *Status, lastRun *Run) bool {
+	if def.Kind == KindRun {
+		return lastRun != nil && (lastRun.Status == RunFailed || unfinishedOccurrence(def, lastRun))
 	}
 	if status.LastErrorAt == nil {
 		return false
 	}
 	return status.LastOKAt == nil || status.LastErrorAt.After(*status.LastOKAt)
+}
+
+// unfinishedOccurrence is a calendar job's run cut short: unlike an interval job's, its work waits
+// a whole day or month for the next occurrence, unless CatchUp reruns it first.
+func unfinishedOccurrence(def Definition, run *Run) bool {
+	_, calendar := def.Schedule.(Calendar)
+	return calendar && run.Status == RunInterrupted
 }

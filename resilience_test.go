@@ -1,0 +1,175 @@
+package jobs_test
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"edumeal-api/pkg/jobs"
+	"edumeal-api/pkg/jobs/memstore"
+)
+
+func TestScheduler_APanickingCycleIsAFailedRunAndTheJobGoesOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		var cycles atomic.Int32
+		h.sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) error {
+			if cycles.Add(1) == 1 {
+				panic("nil map")
+			}
+			return nil
+		}}})
+		h.start(t)
+
+		settled(t, func() bool { _, runs := h.store.snapshot(); return len(runs) == 1 })
+		_, runs := h.store.snapshot()
+		require.Equal(t, jobs.RunFailed, runs[0].Status)
+		require.Contains(t, runs[0].Error, "panicked")
+
+		time.Sleep(time.Hour)
+		settled(t, func() bool { _, runs := h.store.snapshot(); return len(runs) == 2 })
+		_, runs = h.store.snapshot()
+		require.Equal(t, jobs.RunOK, runs[1].Status)
+	})
+}
+
+func TestScheduler_APanickingRunnerStopsOnlyItsOwnJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		h.sched.Register(jobs.Job{Key: schedShift, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {
+			panic("own loop broke")
+		})})
+		var cycles atomic.Int32
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error {
+			cycles.Add(1)
+			return nil
+		}}})
+		h.start(t)
+
+		time.Sleep(20 * time.Second)
+		settled(t, func() bool { return cycles.Load() == 1 }, "the other jobs keep running")
+	})
+}
+
+func TestScheduler_RunTwicePanics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		h.start(t)
+		synctest.Wait()
+
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.Panics(t, func() { h.sched.Run(ended) }, "every job would run twice in this process")
+	})
+}
+
+func TestNew_RefusesAContradictoryWiring(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	cases := map[string]jobs.Config{
+		"no store": {Catalog: nil, Log: log},
+		"a day not in every month": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "monthly", Kind: jobs.KindRun, Schedule: jobs.Monthly{Day: 31}, MaxSilence: time.Hour},
+		}},
+		"an hour past the day": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "daily", Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 24}, MaxSilence: time.Hour},
+		}},
+		"catch-up on an interval": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "interval", Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: time.Hour, CatchUp: time.Hour},
+		}},
+		"editable without an editable schedule": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "self_paced", Kind: jobs.KindRun, Schedule: selfPaced{}, MaxSilence: time.Hour, Editable: true},
+		}},
+	}
+	for name, cfg := range cases {
+		t.Run(name, func(t *testing.T) {
+			require.Panics(t, func() { jobs.New(cfg) })
+		})
+	}
+}
+
+func TestNew_AcceptsCatchUpOnADailyOrMonthlyJob(t *testing.T) {
+	require.NotPanics(t, func() {
+		jobs.New(jobs.Config{Store: memstore.New(), Log: slog.New(slog.DiscardHandler), Catalog: []jobs.Definition{
+			{Key: "daily", Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4}, MaxSilence: 26 * time.Hour, CatchUp: time.Hour},
+			{Key: "monthly", Kind: jobs.KindRun, Schedule: jobs.Monthly{Day: 28, Hour: 23, Minute: 59}, MaxSilence: 26 * time.Hour, CatchUp: time.Hour},
+		}})
+	})
+}
+
+// flakyStore fails the settings reads until it is healed.
+type flakyStore struct {
+	nopStore
+	mu     sync.Mutex
+	healed bool
+}
+
+func (s *flakyStore) heal() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.healed = true
+}
+
+func (s *flakyStore) Settings(ctx context.Context) (jobs.Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.healed {
+		return jobs.Settings{}, errStoreDown
+	}
+	return s.nopStore.Settings(ctx)
+}
+
+func TestSettings_UnreadableAtStartupEveryJobWaitsForTheFirstRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &flakyStore{}
+		settings := jobs.NewSettingsCache(store, slog.New(slog.DiscardHandler))
+
+		settings.LoadAtStartup(t.Context())
+		require.True(t, settings.Paused("anything"), "a job paused before the restart must not run")
+
+		store.heal()
+		require.NoError(t, settings.Refresh(t.Context()))
+		require.False(t, settings.Paused("anything"))
+	})
+}
+
+// stuckStore holds every heartbeat write until its context ends, as a saturated pool does.
+type stuckStore struct{ nopStore }
+
+func (stuckStore) WriteBeat(ctx context.Context, _ jobs.Beat) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestBeat_AStuckWriteGivesUpSoon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := jobs.NewRecorder(stuckStore{}, "test", slog.New(slog.DiscardHandler))
+		started := time.Now()
+
+		rec.Beat(t.Context(), schedPoller, nil)
+
+		require.LessOrEqual(t, time.Since(started), 5*time.Second, "the job gets back to work")
+	})
+}
+
+func TestScheduler_RunAtStartCountsTheIntervalFromTheCycleStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+		starts := make(chan time.Time, 4)
+		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) error {
+			starts <- time.Now()
+			time.Sleep(5 * time.Second)
+			return nil
+		}}})
+		h.start(t)
+
+		first := received(t, starts)
+		time.Sleep(20 * time.Second)
+		require.Equal(t, 20*time.Second, received(t, starts).Sub(first), "every cycle starts an interval after the one before")
+	})
+}

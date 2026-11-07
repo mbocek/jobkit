@@ -38,12 +38,14 @@ wg.Go(func() { scheduler.Run(ctx) })
 ```
 
 `Run` loads the pauses and schedule overrides before any job runs, so a job paused before a
-restart gets no cycle in after it, and keeps them refreshed every 30 s. It returns once `ctx` has
+restart gets no cycle in after it, and keeps them refreshed every 30 s. When they cannot be read at
+startup every job counts as paused until a refresh succeeds. It returns once `ctx` has
 ended and every job has stopped, so the caller waits for it on shutdown.
 
 `Register` panics on a key the catalog does not know, on fields that contradict the schedule and
-after `Run` has started, and `New` on a catalog entry `Editable` on a schedule an admin cannot
-change: that is a wiring bug, caught at startup.
+after `Run` has started; `New` without a `Store` and on a catalog entry its own fields contradict
+(`Editable` on a schedule an admin cannot change, `CatchUp` off a `Daily` or `Monthly`, a `Daily`
+or `Monthly` out of range); `Run` called twice. That is a wiring bug, caught at startup.
 
 ## The catalog
 
@@ -58,6 +60,10 @@ A `Definition` is the job as the application knows it, whether or not this proce
   describes a job that decides for itself what is due; it runs as `Polled`.
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
+- `CatchUp` runs a `Daily` or `Monthly` occurrence that was missed by at most this long, at the
+  start of a leadership term: a deploy, crash or lost lease at that moment would otherwise push the
+  work to the next day (month). `Do` must then be safe to repeat for one occurrence. Zero catches
+  nothing up.
 - `Editable` lets an admin override the schedule, which must then implement `jobs.Editable`:
   `Interval`, `Daily` and `Monthly` do, a cron schedule does not. An `Interval`'s
   `Min`, `Max` and `Step` bound its override (zero `Max` is unbounded, zero `Step` any whole
@@ -109,6 +115,11 @@ runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Po
 - A `Daily` or `Monthly` job runs at most once per day (month), across restarts and leadership
   handovers too: the last run is read back from the store. That guard exists because an admin can
   move the time after today's run; any other calendar fires at each occurrence.
+- Without `CatchUp`, an occurrence that falls while no replica runs the job is skipped; the run
+  cut short by a shutdown reads as `failing` until the next one.
+- A panic in `Do` is recorded as a failed run and the job goes on; a runner of its own that panics
+  stops until its next leadership term or restart. Neither takes the process down.
+- A paused job beats, so it does not read as stale once resumed.
 
 A job that keeps its own loop (its own back-off, several workers per replica) is its own `Runner`.
 It gets a `Handle` bound to its key:
@@ -167,7 +178,7 @@ the change, as the application identifies its users; empty records nobody.
 | `paused` | Paused by an admin; silence is expected |
 | `never` | Registered, but nothing recorded yet |
 | `stale` | Silent for longer than `MaxSilence` (stretched by an interval override) |
-| `failing` | A run job's last run failed; a poller's last error is newer than its last success |
+| `failing` | A run job's last run failed, or a calendar job's last run was interrupted; a poller's last error is newer than its last success |
 | `ok` | Anything else |
 
 ## Extending
@@ -178,8 +189,7 @@ error), and `FixedSilence` keeps the job's `MaxSilence` when an admin lengthens 
 for a runner that beats on its own clock, as `Polled` does.
 
 **A calendar.** Implement `jobs.Calendar`: `String()` and `Next(t)`, the first occurrence strictly
-after `t`, zero when there is none. `Periodic` fires it at each occurrence. Keep it comparable
-(no slices or maps inside), since schedules are compared with `==`. `jobs/cron` is one. A schedule
+after `t`, zero when there is none. `Periodic` fires it at each occurrence. `jobs/cron` is one. A schedule
 an admin may change also implements `jobs.Editable`: `Edit(change)` returns the override of its own
 type, or `ErrScheduleInvalid`.
 

@@ -63,9 +63,8 @@ type elector struct {
 	onState        func(isLeader bool)
 	onSurrender    func(reason string)
 	log            *slog.Logger
-	// standbyLogged dedupes the "this instance is on standby" line so it's
-	// emitted once per leadership transition, not on every retry tick. Safe as a
-	// plain field - leadAndRun is only ever called sequentially from Run.
+	// standbyLogged logs standby once per transition, not every retry tick; a plain field, since
+	// only Run calls leadAndRun, one call at a time.
 	standbyLogged bool
 }
 

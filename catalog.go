@@ -72,7 +72,24 @@ type Definition struct {
 	MaxSilence    time.Duration
 	// Editable lets an admin override Schedule, which must then be an Editable schedule.
 	Editable bool
+	// CatchUp runs a Daily or Monthly occurrence missed by at most this long when a term starts, so
+	// Do must be safe to repeat. An occurrence skipped while paused leaves no record either, so a
+	// restart within the window after a resume runs it.
+	CatchUp time.Duration
 
 	// fixedSilence keeps MaxSilence when the interval grows: the runner beats on its own clock.
 	fixedSilence bool
+}
+
+func validateDefinition(def Definition) error {
+	if _, ok := def.Schedule.(Editable); def.Editable && !ok {
+		return fmt.Errorf("Editable, but a %T schedule cannot be edited", def.Schedule)
+	}
+	if v, ok := def.Schedule.(interface{ valid() bool }); ok && !v.valid() {
+		return fmt.Errorf("schedule %v is out of range", def.Schedule)
+	}
+	if _, ok := def.Schedule.(oncePerPeriod); def.CatchUp > 0 && !ok {
+		return fmt.Errorf("CatchUp needs a Daily or Monthly schedule, not %T", def.Schedule)
+	}
+	return nil
 }

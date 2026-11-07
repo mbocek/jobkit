@@ -3,6 +3,7 @@ package pgleader
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -32,7 +33,7 @@ func New(cfg Config) *Provider {
 }
 
 func (p *Provider) Run(ctx context.Context, key jobs.Key, fn func(ctx context.Context)) {
-	opts := p.opts
+	opts := slices.Clone(p.opts)
 	if p.cfg.Hooks != nil {
 		opts = append(opts, withHooks(p.cfg.Hooks(key)))
 	}

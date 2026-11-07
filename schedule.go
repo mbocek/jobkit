@@ -68,19 +68,26 @@ func (i Interval) Edit(in ScheduleChange) (Schedule, error) {
 }
 
 func (d Daily) Edit(in ScheduleChange) (Schedule, error) {
-	if in.Every != 0 || in.Day != 0 || !validClock(in.Hour, in.Minute) {
+	edited := Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}
+	if in.Every != 0 || in.Day != 0 || !edited.valid() {
 		return nil, ErrScheduleInvalid
 	}
-	return Daily{Hour: in.Hour, Minute: in.Minute, Zone: d.Zone}, nil
+	return edited, nil
 }
 
-// Edit takes a day up to the 28th, so the schedule fires in every month.
 func (m Monthly) Edit(in ScheduleChange) (Schedule, error) {
-	if in.Every != 0 || !validClock(in.Hour, in.Minute) || in.Day < 1 || in.Day > 28 {
+	edited := Monthly{Day: in.Day, Hour: in.Hour, Minute: in.Minute, Zone: m.Zone}
+	if in.Every != 0 || !edited.valid() {
 		return nil, ErrScheduleInvalid
 	}
-	return Monthly{Day: in.Day, Hour: in.Hour, Minute: in.Minute, Zone: m.Zone}, nil
+	return edited, nil
 }
+
+func (d Daily) valid() bool { return validClock(d.Hour, d.Minute) }
+
+// valid takes a day up to the 28th, so the schedule fires in every month: time.Date would move
+// the 31st of February to 3 March.
+func (m Monthly) valid() bool { return validClock(m.Hour, m.Minute) && m.Day >= 1 && m.Day <= 28 }
 
 func validClock(hour, minute int) bool {
 	return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
@@ -112,6 +119,20 @@ func (m Monthly) Next(t time.Time) time.Time {
 // run the job twice today (this month).
 type oncePerPeriod interface {
 	samePeriod(a, b time.Time) bool
+	// occurrenceIn is the occurrence of the period t falls in, whether before t or after it.
+	occurrenceIn(t time.Time) time.Time
+}
+
+func (d Daily) occurrenceIn(t time.Time) time.Time {
+	loc := zoneOrUTC(d.Zone)
+	a := t.In(loc)
+	return time.Date(a.Year(), a.Month(), a.Day(), d.Hour, d.Minute, 0, 0, loc)
+}
+
+func (m Monthly) occurrenceIn(t time.Time) time.Time {
+	loc := zoneOrUTC(m.Zone)
+	a := t.In(loc)
+	return time.Date(a.Year(), a.Month(), m.Day, m.Hour, m.Minute, 0, 0, loc)
 }
 
 func (d Daily) samePeriod(a, b time.Time) bool {

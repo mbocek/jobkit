@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 )
@@ -56,12 +57,15 @@ type scheduledJob struct {
 	def    Definition
 }
 
-// New panics on a catalog entry that is Editable on a schedule an admin cannot change: that is a
-// wiring bug caught at startup.
+// New panics without a Store and on a catalog entry its own fields contradict: that is a wiring
+// bug caught at startup.
 func New(cfg Config) *Scheduler {
+	if cfg.Store == nil {
+		panic("jobs: Config has no Store")
+	}
 	for _, def := range cfg.Catalog {
-		if _, ok := def.Schedule.(Editable); def.Editable && !ok {
-			panic(fmt.Sprintf("jobs: %q is Editable, but a %T schedule cannot be edited", def.Key, def.Schedule))
+		if err := validateDefinition(def); err != nil {
+			panic(fmt.Sprintf("jobs: %q: %v", def.Key, err))
 		}
 	}
 	leaders := cfg.Leaders
@@ -114,8 +118,11 @@ func (s *Scheduler) Register(job Job) {
 
 // Run loads the pauses and schedule overrides before any job runs, so a paused job gets no cycle
 // in after a restart, then runs every registered job until ctx ends and all of them have stopped.
+// A second Run panics: it would start every job a second time in this process.
 func (s *Scheduler) Run(ctx context.Context) {
-	s.running.Store(true)
+	if !s.running.CompareAndSwap(false, true) {
+		panic("jobs: Run called twice")
+	}
 	s.settings.loadAtStartup(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.settings.runRefresh(ctx) })
@@ -133,9 +140,17 @@ func (s *Scheduler) run(ctx context.Context, sj scheduledJob) {
 	s.runTerm(ctx, sj)
 }
 
+// runTerm keeps a runner's panic inside the job: it stops until the next term or restart, and its
+// silence reads as stale, instead of taking the HTTP server down with it.
 func (s *Scheduler) runTerm(ctx context.Context, sj scheduledJob) {
 	log := s.log.With("job", string(sj.def.Key))
 	log.Info("job started")
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("job panicked and stopped", "panic", r, "stack", string(debug.Stack()))
+			return
+		}
+		log.Info("job stopped")
+	}()
 	sj.runner.Run(ctx, Handle{def: sj.def, rec: s.rec, settings: s.settings, log: log})
-	log.Info("job stopped")
 }
