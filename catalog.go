@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -52,6 +53,12 @@ type Monthly struct {
 	Zone              *time.Location
 }
 
+func (i Interval) valid() bool {
+	withinBounds := i.Every >= i.Min && (i.Max == 0 || i.Every <= i.Max)
+	onStep := i.Step == 0 || i.Every%i.Step == 0
+	return i.Every > 0 && withinBounds && onStep
+}
+
 func (i Interval) String() string { return "every " + i.Every.String() }
 
 func (d Daily) String() string {
@@ -81,7 +88,33 @@ type Definition struct {
 	fixedSilence bool
 }
 
+func validateCatalog(defs []Definition) error {
+	seen := make(map[Key]bool, len(defs))
+	for _, def := range defs {
+		if seen[def.Key] {
+			return fmt.Errorf("%q is in the catalog twice", def.Key)
+		}
+		seen[def.Key] = true
+		if err := validateDefinition(def); err != nil {
+			return fmt.Errorf("%q: %w", def.Key, err)
+		}
+	}
+	return nil
+}
+
 func validateDefinition(def Definition) error {
+	if def.Key == "" {
+		return errors.New("a job needs a Key")
+	}
+	if def.Kind != KindRun && def.Kind != KindPoller {
+		return fmt.Errorf("Kind %q is neither KindRun nor KindPoller", def.Kind)
+	}
+	if def.Schedule == nil {
+		return errors.New("a job needs a Schedule")
+	}
+	if def.MaxSilence <= 0 {
+		return errors.New("MaxSilence must be positive, or the job reads stale from its first beat")
+	}
 	if _, ok := def.Schedule.(Editable); def.Editable && !ok {
 		return fmt.Errorf("Editable, but a %T schedule cannot be edited", def.Schedule)
 	}

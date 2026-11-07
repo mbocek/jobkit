@@ -23,7 +23,6 @@ const (
 	schedDaily  jobs.Key = "sched_daily"
 	schedLeader jobs.Key = "sched_leader"
 	schedShift  jobs.Key = "sched_shift"
-	schedZero   jobs.Key = "sched_zero"
 	schedPtr    jobs.Key = "sched_pointer"
 	schedNever  jobs.Key = "sched_exhausted"
 	schedCatch  jobs.Key = "sched_catch_up"
@@ -37,7 +36,6 @@ func schedulerDefinitions() []jobs.Definition {
 		{Key: schedDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
 		{Key: schedLeader, Kind: jobs.KindPoller, LeaderElected: true, Schedule: jobs.Interval{Every: 20 * time.Second}, MaxSilence: 5 * time.Minute},
 		{Key: schedShift, Kind: jobs.KindPoller, Schedule: selfPaced{Hour: 15}, MaxSilence: 5 * time.Minute},
-		{Key: schedZero, Kind: jobs.KindPoller, Schedule: jobs.Interval{}, MaxSilence: 5 * time.Minute},
 		{Key: schedPtr, Kind: jobs.KindPoller, Schedule: &jobs.Interval{Every: time.Minute}, MaxSilence: 5 * time.Minute},
 		{Key: schedNever, Kind: jobs.KindRun, Schedule: exhausted{}, MaxSilence: 26 * time.Hour},
 		{Key: schedCatch, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, MaxSilence: 26 * time.Hour, Editable: true, CatchUp: 2 * time.Hour},

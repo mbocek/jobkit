@@ -42,10 +42,12 @@ restart gets no cycle in after it, and keeps them refreshed every 30 s. When the
 startup every job counts as paused until a refresh succeeds. It returns once `ctx` has
 ended and every job has stopped, so the caller waits for it on shutdown.
 
-`Register` panics on a key the catalog does not know, on fields that contradict the schedule and
-after `Run` has started; `New` without a `Store` and on a catalog entry its own fields contradict
-(`Editable` on a schedule an admin cannot change, `CatchUp` off a `Daily` or `Monthly`, a `Daily`
-or `Monthly` out of range); `Run` called twice. That is a wiring bug, caught at startup.
+`Register` panics on a key the catalog does not know or that is registered already, on fields that
+contradict the schedule and after `Run` has started; `New` without a `Store` and on a catalog it
+cannot run (a key empty or listed twice, a `Kind` other than the two, no `Schedule`, no
+`MaxSilence`, `Editable` on a schedule an admin cannot change, `CatchUp` off a `Daily` or
+`Monthly`, a `Daily` or `Monthly` out of range, an `Interval` that is not positive or falls outside
+its own `Min`, `Max` and `Step`); `Run` called twice. That is a wiring bug, caught at startup.
 
 ## The catalog
 
@@ -67,7 +69,7 @@ A `Definition` is the job as the application knows it, whether or not this proce
 - `Editable` lets an admin override the schedule, which must then implement `jobs.Editable`:
   `Interval`, `Daily` and `Monthly` do, a cron schedule does not. An `Interval`'s
   `Min`, `Max` and `Step` bound its override (zero `Max` is unbounded, zero `Step` any whole
-  second); a calendar override keeps the zone of the default.
+  second, and never below one); a calendar override keeps the zone of the default.
 
 When an admin lengthens the interval of a `Periodic` job, its budget grows in proportion: a job set
 to beat ten times less often may also stay silent ten times longer. A `Polled` job keeps its budget,

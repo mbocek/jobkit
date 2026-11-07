@@ -85,6 +85,31 @@ func TestNew_RefusesAContradictoryWiring(t *testing.T) {
 		"editable without an editable schedule": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
 			{Key: "self_paced", Kind: jobs.KindRun, Schedule: selfPaced{}, MaxSilence: time.Hour, Editable: true},
 		}},
+		"one key twice": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "twice", Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: time.Hour},
+			{Key: "twice", Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: time.Minute}, MaxSilence: time.Hour},
+		}},
+		"no key": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: time.Hour},
+		}},
+		"no kind": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "kindless", Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: time.Hour},
+		}},
+		"no schedule": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "unscheduled", Kind: jobs.KindRun, MaxSilence: time.Hour},
+		}},
+		"no silence budget": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "silent", Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}},
+		}},
+		"a zero interval": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "spinning", Kind: jobs.KindPoller, Schedule: jobs.Interval{}, MaxSilence: time.Hour},
+		}},
+		"an interval outside its own bounds": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "unbounded", Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: 2 * time.Hour, Max: time.Hour}, MaxSilence: time.Hour},
+		}},
+		"an interval off its own step": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "off_step", Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: 90 * time.Minute, Step: time.Hour}, MaxSilence: time.Hour},
+		}},
 	}
 	for name, cfg := range cases {
 		t.Run(name, func(t *testing.T) {

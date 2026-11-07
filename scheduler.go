@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,10 +69,8 @@ func New(cfg Config) *Scheduler {
 	if cfg.Store == nil {
 		panic("jobs: Config has no Store")
 	}
-	for _, def := range cfg.Catalog {
-		if err := validateDefinition(def); err != nil {
-			panic(fmt.Sprintf("jobs: %q: %v", def.Key, err))
-		}
+	if err := validateCatalog(cfg.Catalog); err != nil {
+		panic("jobs: " + err.Error())
 	}
 	leaders := cfg.Leaders
 	if leaders == nil {
@@ -93,8 +92,8 @@ func (s *Scheduler) Paused(key Key) bool {
 	return s.settings.paused(key)
 }
 
-// Register panics on a job the catalog does not know, on fields that contradict its schedule and
-// once Run has started: that is a wiring bug caught at startup.
+// Register panics on a job the catalog does not know or that is registered already, on fields
+// that contradict its schedule and once Run has started: that is a wiring bug caught at startup.
 func (s *Scheduler) Register(job Job) {
 	if s.running.Load() {
 		panic(fmt.Sprintf("jobs: %q registered after Run started", job.Key))
@@ -106,8 +105,8 @@ func (s *Scheduler) Register(job Job) {
 	if job.Runner == nil {
 		panic(fmt.Sprintf("jobs: %q has no Runner", job.Key))
 	}
-	if def.Schedule == nil {
-		panic(fmt.Sprintf("jobs: %q has no schedule", job.Key))
+	if s.registered(job.Key) {
+		panic(fmt.Sprintf("jobs: %q registered twice", job.Key))
 	}
 	if v, ok := job.Runner.(ScheduleValidator); ok {
 		if err := v.ValidateSchedule(def.Schedule); err != nil {
@@ -119,6 +118,10 @@ func (s *Scheduler) Register(job Job) {
 	}
 	s.reg.markStarted(def)
 	s.jobs = append(s.jobs, scheduledJob{runner: job.Runner, def: def})
+}
+
+func (s *Scheduler) registered(key Key) bool {
+	return slices.ContainsFunc(s.jobs, func(sj scheduledJob) bool { return sj.def.Key == key })
 }
 
 // Run loads the pauses and schedule overrides before any job runs, so a paused job gets no cycle
