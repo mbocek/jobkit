@@ -71,11 +71,11 @@ func emptyOverview(t *testing.T, s jobs.Store) {
 	require.NotNil(t, ov.Runs)
 	require.NotNil(t, ov.Leases)
 	require.NotNil(t, ov.Pauses)
-	require.NotNil(t, ov.Schedules)
+	require.NotNil(t, ov.Overrides)
 	require.Empty(t, ov.Statuses)
 	require.Empty(t, ov.Runs)
 	require.Empty(t, ov.Pauses)
-	require.Empty(t, ov.Schedules)
+	require.Empty(t, ov.Overrides)
 }
 
 func beatRecordsStatus(t *testing.T, s jobs.Store) {
@@ -228,7 +228,7 @@ func overrideRoundTrips(t *testing.T, s jobs.Store) {
 	}
 
 	require.Equal(t, want, settings(t, s).Schedules)
-	stored := snapshot(t, s, 10).Schedules
+	stored := snapshot(t, s, 10).Overrides
 	require.Len(t, stored, len(want))
 	for key, change := range want {
 		require.Equal(t, change, stored[key].Change, key)
@@ -240,7 +240,7 @@ func overrideRoundTrips(t *testing.T, s jobs.Store) {
 	require.NoError(t, err)
 	require.False(t, changed, "a second change replaces the first")
 	require.Equal(t, jobs.ScheduleChange{Hour: 6}, settings(t, s).Schedules[KeyDaily])
-	require.Empty(t, snapshot(t, s, 10).Schedules[KeyDaily].ChangedBy)
+	require.Empty(t, snapshot(t, s, 10).Overrides[KeyDaily].ChangedBy)
 }
 
 func resetReportsOverride(t *testing.T, s jobs.Store) {

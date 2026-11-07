@@ -117,10 +117,11 @@ func (c *settingsCache) refresh(ctx context.Context) error {
 
 	c.mu.Lock()
 	current := c.current.Load()
-	// A setPaused or setSchedule that landed during the read is newer than this snapshot; the next
+	// A setPaused or setSchedule that landed during the read is newer than what was read; the next
 	// refresh picks the whole set up again.
-	unchanged := !current.unknown && maps.Equal(current.paused, stored.Paused) && maps.Equal(current.schedules, stored.Schedules)
-	if current != seen || unchanged {
+	changedHereMeanwhile := current != seen
+	sameAsStored := !current.unknown && maps.Equal(current.paused, stored.Paused) && maps.Equal(current.schedules, stored.Schedules)
+	if changedHereMeanwhile || sameAsStored {
 		c.mu.Unlock()
 		return nil
 	}

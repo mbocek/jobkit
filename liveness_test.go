@@ -42,7 +42,7 @@ func TestLiveness_AJobThatNeverBeatsCountsFromTheStart(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(time.Hour)
 
-		require.WithinDuration(t, start, livenessOf(t, h.sched, schedShift).LastSignAt, 0)
+		require.WithinDuration(t, start, livenessOf(t, h.sched, schedShift).LastSeenAt, 0)
 	})
 }
 
@@ -55,7 +55,7 @@ func TestLiveness_FollowsEveryBeatEvenUnwrittenOnes(t *testing.T) {
 		time.Sleep(40 * time.Second) // two cycles, one beat written: the second is throttled
 		synctest.Wait()
 
-		require.WithinDuration(t, time.Now(), livenessOf(t, h.sched, schedPoller).LastSignAt, 0)
+		require.WithinDuration(t, time.Now(), livenessOf(t, h.sched, schedPoller).LastSeenAt, 0)
 		beats, _ := h.store.snapshot()
 		require.Len(t, beats, 1)
 	})

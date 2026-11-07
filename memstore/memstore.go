@@ -111,7 +111,7 @@ func (s *Store) Snapshot(_ context.Context, runsPerJob int) (jobs.Snapshot, erro
 		Runs:      make(map[jobs.Key][]jobs.Run, len(s.runs)),
 		Leases:    map[jobs.Key]jobs.Lease{},
 		Pauses:    maps.Clone(s.pauses),
-		Schedules: maps.Clone(s.schedules),
+		Overrides: maps.Clone(s.schedules),
 	}
 	for key, runs := range s.runs {
 		newestFirst := slices.Clone(runs)

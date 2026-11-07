@@ -111,7 +111,7 @@ func viewOf(job registeredJob, snapshot Snapshot, now time.Time) JobView {
 		MaxSilence: def.MaxSilence,
 		Runs:       snapshot.Runs[def.Key],
 	}
-	if o, ok := snapshot.Schedules[def.Key]; ok {
+	if o, ok := snapshot.Overrides[def.Key]; ok {
 		if override, ok := overrideOf(def, o.Change); ok {
 			view.Schedule = override
 			view.ScheduleOverridden = true

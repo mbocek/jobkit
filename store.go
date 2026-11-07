@@ -58,7 +58,7 @@ type Snapshot struct {
 	Runs      map[Key][]Run
 	Leases    map[Key]Lease
 	Pauses    map[Key]Pause
-	Schedules map[Key]Override
+	Overrides map[Key]Override
 }
 
 type Beat struct {

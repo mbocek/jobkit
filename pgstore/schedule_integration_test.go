@@ -37,10 +37,10 @@ func TestSetSchedule_StoresTheChangeAsJSONAnyReleaseCanRead(t *testing.T) {
 
 	snap, err := store.Snapshot(ctx, 10)
 	require.NoError(t, err)
-	require.Equal(t, jobs.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, snap.Schedules[keyNotificationScheduler].Change)
-	require.Equal(t, "admin@example.com", snap.Schedules[keyNotificationScheduler].ChangedBy)
-	require.WithinDuration(t, databaseNow(t), snap.Schedules[keyNotificationScheduler].ChangedAt, 5*time.Second)
-	require.Equal(t, jobs.ScheduleChange{Every: 90 * time.Second}, snap.Schedules[keyGeocoder].Change)
+	require.Equal(t, jobs.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, snap.Overrides[keyNotificationScheduler].Change)
+	require.Equal(t, "admin@example.com", snap.Overrides[keyNotificationScheduler].ChangedBy)
+	require.WithinDuration(t, databaseNow(t), snap.Overrides[keyNotificationScheduler].ChangedAt, 5*time.Second)
+	require.Equal(t, jobs.ScheduleChange{Every: 90 * time.Second}, snap.Overrides[keyGeocoder].Change)
 }
 
 // A row migration 227 backfilled from the typed columns carries the keys the backfill writes, zero

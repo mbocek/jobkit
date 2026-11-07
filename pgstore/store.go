@@ -160,7 +160,7 @@ func (s *Store) Snapshot(ctx context.Context, runsPerJob int) (jobs.Snapshot, er
 		return err
 	})
 	batch.Queue(s.sql(selectSchedules)).Query(func(rows pgx.Rows) (err error) {
-		snap.Schedules, err = collectByJob(rows, pgx.RowToStructByPos[scheduleRow],
+		snap.Overrides, err = collectByJob(rows, pgx.RowToStructByPos[scheduleRow],
 			func(r scheduleRow) (jobs.Key, jobs.Override) { return r.Job, r.override() })
 		return err
 	})

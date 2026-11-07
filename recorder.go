@@ -42,8 +42,8 @@ type recorder struct {
 
 	mu    sync.Mutex
 	marks map[Key]beatMark
-	// lastSign is when each job last beat or finished a run in this process, written or not.
-	lastSign map[Key]time.Time
+	// lastSeen is when each job last beat or finished a run in this process, written or not.
+	lastSeen map[Key]time.Time
 }
 
 func newRecorder(store Store, host string, log *slog.Logger, onRun func(Run), retention time.Duration) *recorder {
@@ -54,7 +54,7 @@ func newRecorder(store Store, host string, log *slog.Logger, onRun func(Run), re
 		onRun:     onRun,
 		retention: cmp.Or(retention, defaultRunRetention),
 		marks:     map[Key]beatMark{},
-		lastSign:  map[Key]time.Time{},
+		lastSeen:  map[Key]time.Time{},
 	}
 }
 
@@ -63,7 +63,7 @@ func (r *recorder) beat(ctx context.Context, key Key, err error) {
 		return
 	}
 	now := time.Now()
-	r.markSign(key, now)
+	r.markSeen(key, now)
 	failed := err != nil
 	if !r.beatDue(key, now, failed) {
 		return
@@ -93,7 +93,7 @@ func (r *recorder) run(ctx context.Context, key Key, startedAt time.Time, items 
 		Error:      truncateError(err),
 		Host:       r.host,
 	}
-	r.markSign(key, now)
+	r.markSeen(key, now)
 	if r.onRun != nil {
 		r.onRun(run)
 	}
@@ -114,16 +114,16 @@ func runStatusOf(ctx context.Context, err error) RunStatus {
 	return RunFailed
 }
 
-func (r *recorder) markSign(key Key, at time.Time) {
+func (r *recorder) markSeen(key Key, at time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.lastSign[key] = at
+	r.lastSeen[key] = at
 }
 
-func (r *recorder) lastSignOf(key Key) (time.Time, bool) {
+func (r *recorder) lastSeenOf(key Key) (time.Time, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	at, ok := r.lastSign[key]
+	at, ok := r.lastSeen[key]
 	return at, ok
 }
 

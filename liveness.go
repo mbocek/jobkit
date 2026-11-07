@@ -7,15 +7,15 @@ import "time"
 type Liveness struct {
 	Key           Key
 	LeaderElected bool
-	// LastSignAt is the job's last heartbeat or finished run in this process, or when Run started
+	// LastSeenAt is the job's last heartbeat or finished run in this process, or when Run started
 	// until it gives one: a job that never beats goes stale too.
-	LastSignAt time.Time
+	LastSeenAt time.Time
 	MaxSilence time.Duration // stretched by an interval override, as on the overview
 	Paused     bool
 }
 
 // Liveness lists the jobs registered in this process, none before Run. A leader-elected job beats
-// only on the replica leading it, so only the freshest LastSignAt across replicas says it is alive.
+// only on the replica leading it, so only the freshest LastSeenAt across replicas says it is alive.
 func (s *Scheduler) Liveness() []Liveness {
 	startedAt := s.started.Load()
 	if startedAt == nil {
@@ -25,14 +25,14 @@ func (s *Scheduler) Liveness() []Liveness {
 	out := make([]Liveness, 0, len(s.jobs))
 	for _, sj := range s.jobs {
 		def := sj.def
-		last, ok := s.rec.lastSignOf(def.Key)
+		last, ok := s.rec.lastSeenOf(def.Key)
 		if !ok {
 			last = started
 		}
 		out = append(out, Liveness{
 			Key:           def.Key,
 			LeaderElected: def.LeaderElected,
-			LastSignAt:    last,
+			LastSeenAt:    last,
 			MaxSilence:    maxSilenceFor(def, s.settings.scheduleFor(def)),
 			Paused:        s.settings.paused(def.Key),
 		})
