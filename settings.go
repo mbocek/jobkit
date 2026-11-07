@@ -31,6 +31,14 @@ func newSettings(paused map[Key]bool, schedules map[Key]ScheduleChange) *setting
 	return &settings{paused: paused, schedules: schedules, replaced: make(chan struct{})}
 }
 
+// with is the snapshot after a change made on this replica, still unknown when this one is: one
+// local edit says nothing about the pauses the store holds.
+func (s *settings) with(paused map[Key]bool, schedules map[Key]ScheduleChange) *settings {
+	next := newSettings(paused, schedules)
+	next.unknown = s.unknown
+	return next
+}
+
 // settingsCache holds the admin's pauses and schedule overrides in memory, so every job cycle can
 // read them without asking the store.
 type settingsCache struct {
@@ -79,7 +87,7 @@ func (c *settingsCache) setPaused(key Key, paused bool) {
 	} else {
 		delete(next, key)
 	}
-	c.replaceLocked(newSettings(next, current.schedules))
+	c.replaceLocked(current.with(next, current.schedules))
 }
 
 // setSchedule applies a schedule override on this replica at once.
@@ -99,7 +107,7 @@ func (c *settingsCache) replaceSchedules(edit func(next map[Key]ScheduleChange))
 	next := make(map[Key]ScheduleChange, len(current.schedules)+1)
 	maps.Copy(next, current.schedules)
 	edit(next)
-	c.replaceLocked(newSettings(current.paused, next))
+	c.replaceLocked(current.with(current.paused, next))
 }
 
 func (c *settingsCache) replaceLocked(next *settings) {

@@ -173,6 +173,19 @@ func TestSettings_UnreadableAtStartupEveryJobWaitsForTheFirstRefresh(t *testing.
 	})
 }
 
+func TestSettings_ALocalChangeWhileUnreadableKeepsEveryJobWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		settings := jobs.NewSettingsCache(&flakyStore{}, slog.New(slog.DiscardHandler))
+		settings.LoadAtStartup(t.Context())
+
+		settings.SetPaused("maintenance", true)
+		settings.SetPaused("maintenance", false)
+		settings.SetSchedule("maintenance", jobs.ScheduleChange{Every: time.Hour})
+
+		require.True(t, settings.Paused("anything"), "one admin's edit says nothing about the pauses in the store")
+	})
+}
+
 // stuckStore holds every heartbeat write until its context ends, as a saturated pool does.
 type stuckStore struct{ nopStore }
 
