@@ -117,6 +117,9 @@ func TestNew_RefusesAContradictoryWiring(t *testing.T) {
 		"an interval outside its own bounds": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
 			{Key: "unbounded", Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: 2 * time.Hour, Max: time.Hour}, MaxSilence: time.Hour},
 		}},
+		"a daily poller, which records no run to guard the day with": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
+			{Key: "daily_poller", Kind: jobs.KindPoller, Schedule: jobs.Daily{Hour: 4}, MaxSilence: 26 * time.Hour},
+		}},
 		"an interval off its own step": {Store: memstore.New(), Log: log, Catalog: []jobs.Definition{
 			{Key: "off_step", Kind: jobs.KindPoller, Schedule: jobs.Interval{Every: 90 * time.Minute, Step: time.Hour}, MaxSilence: time.Hour},
 		}},

@@ -52,7 +52,7 @@ ended and every job has stopped, so the caller waits for it on shutdown.
 contradict the schedule and after `Run` has started; `New` without a `Store` and on a catalog it
 cannot run (a key empty or listed twice, a `Kind` other than the two, no `Schedule`, no
 `MaxSilence`, `Editable` on a schedule an admin cannot change, `CatchUp` off a `Daily` or
-`Monthly`, a `Daily` or `Monthly` out of range, an `Interval` that is not positive or falls outside
+`Monthly`, a `Daily` or `Monthly` out of range or of `KindPoller`, an `Interval` that is not positive or falls outside
 its own `Min`, `Max` and `Step`); `Run` called twice. That is a wiring bug, caught at startup.
 
 ## The catalog
@@ -121,7 +121,9 @@ runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Po
 - `Do` returns the cycle's error. `jobs.ErrNothingDue`, wrapped or not, records a heartbeat instead
   of a run. A run that ends because `ctx` ended is recorded as interrupted, not failed.
 - A `Daily` or `Monthly` job runs at most once per day (month), across restarts and leadership
-  handovers too: the last run is read back from the store. That guard exists because an admin can
+  handovers too: the last run is read back from the store. It must therefore be `KindRun`, and a
+  cycle of it that returns `ErrNothingDue` leaves no run, so a restart within `CatchUp` or a time
+  moved later runs that day (month) again. That guard exists because an admin can
   move the time after today's run; any other calendar fires at each occurrence.
 - Without `CatchUp`, an occurrence that falls while no replica runs the job is skipped; the run
   cut short by a shutdown reads as `failing` until the next one.

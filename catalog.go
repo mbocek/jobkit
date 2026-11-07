@@ -120,6 +120,9 @@ func validateDefinition(def Definition) error {
 	if v, ok := def.Schedule.(interface{ valid() bool }); ok && !v.valid() {
 		return fmt.Errorf("schedule %v is out of range", def.Schedule)
 	}
+	if _, ok := def.Schedule.(oncePerPeriod); ok && def.Kind == KindPoller {
+		return fmt.Errorf("a %T job must be KindRun: its once-per-period guard reads its last run", def.Schedule)
+	}
 	if _, ok := def.Schedule.(oncePerPeriod); def.CatchUp > 0 && !ok {
 		return fmt.Errorf("CatchUp needs a Daily or Monthly schedule, not %T", def.Schedule)
 	}
