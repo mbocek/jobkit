@@ -93,6 +93,9 @@ func TestIntervalEdit_KeepsTheOverrideInsideItsBounds(t *testing.T) {
 		{"zero never passes", unbounded, 0, false},
 		{"negative never passes", unbounded, -time.Minute, false},
 		{"no maximum accepts a week", unbounded, 7 * 24 * time.Hour, true},
+		{"no minimum still refuses below a second", unbounded, time.Nanosecond, false},
+		{"no step still refuses a fraction of a second", unbounded, 1500 * time.Millisecond, false},
+		{"no minimum accepts a second", unbounded, time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.def.Edit(jobs.ScheduleChange{Every: tc.every})
@@ -104,4 +107,15 @@ func TestIntervalEdit_KeepsTheOverrideInsideItsBounds(t *testing.T) {
 			require.Equal(t, jobs.Interval{Every: tc.every}, got, "an override carries only Every")
 		})
 	}
+}
+
+func TestMaxSilenceFor_StretchesADayLongBudgetToAWeek(t *testing.T) {
+	def := jobs.Definition{
+		Schedule:   jobs.Interval{Every: 24 * time.Hour, Min: time.Hour, Max: 7 * 24 * time.Hour},
+		MaxSilence: 26 * time.Hour,
+	}
+
+	got := jobs.MaxSilenceFor(def, jobs.Interval{Every: 7 * 24 * time.Hour})
+
+	require.Equal(t, 7*26*time.Hour, got, "seven times the interval, seven times the budget")
 }

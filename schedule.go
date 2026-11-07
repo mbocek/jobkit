@@ -14,7 +14,7 @@ var (
 // override in force is the change re-applied to the job's current default. Edit reads only the
 // fields of its own type and refuses a change that sets any other.
 type ScheduleChange struct {
-	Every             time.Duration
+	Every             time.Duration // whole seconds, the precision a Store keeps
 	Day, Hour, Minute int
 }
 
@@ -25,8 +25,8 @@ func maxSilenceFor(def Definition, s Schedule) time.Duration {
 	if def.fixedSilence || defEvery <= 0 || every <= defEvery {
 		return def.MaxSilence
 	}
-	stretch, base := int64(every/time.Second), int64(defEvery/time.Second)
-	return time.Duration(int64(def.MaxSilence) * stretch / base)
+	// float64: a day's budget times a week, both in nanoseconds, overflows int64.
+	return time.Duration(float64(def.MaxSilence) * float64(every) / float64(defEvery))
 }
 
 // intervalOf is zero for a schedule that is not an Interval.
@@ -61,7 +61,7 @@ func (i Interval) Edit(in ScheduleChange) (Schedule, error) {
 	if in.Day != 0 || in.Hour != 0 || in.Minute != 0 {
 		return nil, ErrScheduleInvalid
 	}
-	if every <= 0 || every < i.Min || (i.Max > 0 && every > i.Max) || (i.Step > 0 && every%i.Step != 0) {
+	if every < max(i.Min, time.Second) || every%time.Second != 0 || (i.Max > 0 && every > i.Max) || (i.Step > 0 && every%i.Step != 0) {
 		return nil, ErrScheduleInvalid
 	}
 	return Interval{Every: every}, nil

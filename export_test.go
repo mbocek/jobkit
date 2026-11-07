@@ -24,6 +24,7 @@ var (
 	ValidateSchedule     = validateSchedule
 	NormalizePauseReason = normalizePauseReason
 	MaxPauseReasonLen    = maxPauseReasonLen
+	MaxSilenceFor        = maxSilenceFor
 )
 
 func NewRecorder(store Store, host string, log *slog.Logger) *Recorder {
