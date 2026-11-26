@@ -64,7 +64,7 @@ A `Definition` is the job as the application knows it, whether or not this proce
   heartbeat either way.
 - `Schedule` is the default: `Interval{Every}`, `Daily{Hour, Minute, Zone}`, `Monthly{Day, Hour,
   Minute, Zone}` or any other `Calendar`, such as `cron.MustParse("30 4 * * 1-5", zone)`; a nil
-  `Zone` is UTC. Any other type (an application's `WorkingDays{Hour, Minute, Zone}`, a `PerTenant{}`)
+  `Zone` is UTC. Any other type (an application's `PerTenant{}`)
   describes a job that decides for itself what is due; it runs as `Polled`.
 - `MaxSilence` is how long the job may go without a heartbeat or a run before it reads as stale.
 - `LeaderElected` runs the job through the `LeaderProvider`, on one replica at a time.
