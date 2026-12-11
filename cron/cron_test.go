@@ -11,9 +11,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/cron"
-	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/cron"
+	"github.com/mbocek/jobkit/memstore"
 )
 
 var prague = mustLoadLocation("Europe/Prague")
@@ -134,7 +134,7 @@ func TestSchedule_ZeroValueNeverFires(t *testing.T) {
 
 func TestSchedule_IsComparable(t *testing.T) {
 	a, b := cron.MustParse("0 3 * * *", prague), cron.MustParse("0 3 * * *", prague)
-	var x, y jobs.Schedule = a, b
+	var x, y jobkit.Schedule = a, b
 
 	require.True(t, x == y, "a schedule in a map compared with == must not panic")
 }
@@ -143,12 +143,12 @@ func TestMustParse_PanicsOnABadExpression(t *testing.T) {
 	require.Panics(t, func() { cron.MustParse("not cron", prague) })
 }
 
-const reportKey jobs.Key = "report"
+const reportKey jobkit.Key = "report"
 
-func newScheduler(editable bool) *jobs.Scheduler {
-	return jobs.New(jobs.Config{
-		Catalog: []jobs.Definition{{
-			Key: reportKey, Kind: jobs.KindRun, Schedule: cron.MustParse("30 4 * * 1-5", prague),
+func newScheduler(editable bool) *jobkit.Scheduler {
+	return jobkit.New(jobkit.Config{
+		Catalog: []jobkit.Definition{{
+			Key: reportKey, Kind: jobkit.KindRun, Schedule: cron.MustParse("30 4 * * 1-5", prague),
 			MaxSilence: 4 * 24 * time.Hour, Editable: editable,
 		}},
 		Store: memstore.New(),
@@ -162,7 +162,7 @@ func TestScheduler_RunsAPeriodicJobAtEachCronOccurrence(t *testing.T) {
 		time.Sleep(time.Until(at(2026, 10, 30, 16, 0)))
 		scheduler := newScheduler(false)
 		fired := make(chan time.Time, 2)
-		scheduler.Register(jobs.Job{Key: reportKey, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+		scheduler.Register(jobkit.Job{Key: reportKey, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			fired <- cycle.At
 			return nil
 		}}})
@@ -183,16 +183,16 @@ func TestScheduler_RefusesACronJobOnAPoll(t *testing.T) {
 	scheduler := newScheduler(false)
 
 	require.Panics(t, func() {
-		scheduler.Register(jobs.Job{Key: reportKey, Runner: jobs.Polled{Every: time.Minute, Do: func(context.Context, jobs.Cycle) error {
+		scheduler.Register(jobkit.Job{Key: reportKey, Runner: jobkit.Polled{Every: time.Minute, Do: func(context.Context, jobkit.Cycle) error {
 			return nil
 		}}})
 	})
 }
 
 func TestScheduler_ACronScheduleIsNotEditableByAnAdmin(t *testing.T) {
-	_, err := newScheduler(false).SetSchedule(t.Context(), reportKey, jobs.ScheduleChange{Hour: 5}, "")
+	_, err := newScheduler(false).SetSchedule(t.Context(), reportKey, jobkit.ScheduleChange{Hour: 5}, "")
 
-	require.ErrorIs(t, err, jobs.ErrScheduleNotEditable)
+	require.ErrorIs(t, err, jobkit.ErrScheduleNotEditable)
 	require.Panics(t, func() { newScheduler(true) }, "the admin page would offer an edit the API refuses")
 }
 

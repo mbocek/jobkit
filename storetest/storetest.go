@@ -1,4 +1,4 @@
-// Package storetest is the behaviour every jobs.Store must share, so an implementation is checked
+// Package storetest is the behaviour every jobkit.Store must share, so an implementation is checked
 // against the same contract the scheduler and the admin overview were built on.
 package storetest
 
@@ -11,22 +11,22 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 const (
-	KeyInterval jobs.Key = "contract_interval"
-	KeyDaily    jobs.Key = "contract_daily"
-	KeyMonthly  jobs.Key = "contract_monthly"
-	KeyShift    jobs.Key = "contract_shift"
+	KeyInterval jobkit.Key = "contract_interval"
+	KeyDaily    jobkit.Key = "contract_daily"
+	KeyMonthly  jobkit.Key = "contract_monthly"
+	KeyShift    jobkit.Key = "contract_shift"
 )
 
 // NewStore returns an empty store; each call must not see another call's writes.
-type NewStore func(t *testing.T) jobs.Store
+type NewStore func(t *testing.T) jobkit.Store
 
 func Run(t *testing.T, newStore NewStore) {
 	t.Helper()
-	tests := map[string]func(*testing.T, jobs.Store){
+	tests := map[string]func(*testing.T, jobkit.Store){
 		"an empty store has an empty overview":        emptyOverview,
 		"a beat records the status":                   beatRecordsStatus,
 		"a run is listed newest first":                runsNewestFirst,
@@ -47,25 +47,25 @@ func Run(t *testing.T, newStore NewStore) {
 
 var base = time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC)
 
-func snapshot(t *testing.T, s jobs.Store, runsPerJob int) jobs.Snapshot {
+func snapshot(t *testing.T, s jobkit.Store, runsPerJob int) jobkit.Snapshot {
 	t.Helper()
 	ov, err := s.Snapshot(context.Background(), runsPerJob)
 	require.NoError(t, err)
 	return ov
 }
 
-func settings(t *testing.T, s jobs.Store) jobs.Settings {
+func settings(t *testing.T, s jobkit.Store) jobkit.Settings {
 	t.Helper()
 	got, err := s.Settings(context.Background())
 	require.NoError(t, err)
 	return got
 }
 
-func run(key jobs.Key, started time.Time, status jobs.RunStatus, items *int, errText string) jobs.Run {
-	return jobs.Run{Job: key, StartedAt: started, FinishedAt: started.Add(time.Minute), Status: status, Items: items, Error: errText, Host: "h"}
+func run(key jobkit.Key, started time.Time, status jobkit.RunStatus, items *int, errText string) jobkit.Run {
+	return jobkit.Run{Job: key, StartedAt: started, FinishedAt: started.Add(time.Minute), Status: status, Items: items, Error: errText, Host: "h"}
 }
 
-func emptyOverview(t *testing.T, s jobs.Store) {
+func emptyOverview(t *testing.T, s jobkit.Store) {
 	ov := snapshot(t, s, 10)
 	require.NotNil(t, ov.Statuses)
 	require.NotNil(t, ov.Runs)
@@ -78,10 +78,10 @@ func emptyOverview(t *testing.T, s jobs.Store) {
 	require.Empty(t, ov.Overrides)
 }
 
-func beatRecordsStatus(t *testing.T, s jobs.Store) {
+func beatRecordsStatus(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.WriteBeat(ctx, jobs.Beat{Job: KeyInterval, At: base, Host: "a"}))
-	require.NoError(t, s.WriteBeat(ctx, jobs.Beat{Job: KeyInterval, At: base.Add(time.Minute), Host: "b", Failed: true, Error: "boom"}))
+	require.NoError(t, s.WriteBeat(ctx, jobkit.Beat{Job: KeyInterval, At: base, Host: "a"}))
+	require.NoError(t, s.WriteBeat(ctx, jobkit.Beat{Job: KeyInterval, At: base.Add(time.Minute), Host: "b", Failed: true, Error: "boom"}))
 
 	st := snapshot(t, s, 10).Statuses[KeyInterval]
 	require.True(t, st.LastBeatAt.Equal(base.Add(time.Minute)))
@@ -92,22 +92,22 @@ func beatRecordsStatus(t *testing.T, s jobs.Store) {
 	require.Equal(t, "boom", st.LastError)
 	require.Equal(t, "b", st.LastHost)
 
-	require.NoError(t, s.WriteBeat(ctx, jobs.Beat{Job: KeyInterval, At: base.Add(2 * time.Minute), Host: "a"}))
+	require.NoError(t, s.WriteBeat(ctx, jobkit.Beat{Job: KeyInterval, At: base.Add(2 * time.Minute), Host: "a"}))
 	st = snapshot(t, s, 10).Statuses[KeyInterval]
 	require.True(t, st.LastOKAt.Equal(base.Add(2*time.Minute)))
 	require.Equal(t, "boom", st.LastError, "a later good beat keeps the last error for the overview")
 }
 
-func runsNewestFirst(t *testing.T, s jobs.Store) {
+func runsNewestFirst(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
 	seven := 7
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobs.RunOK, &seven, ""), 90*24*time.Hour))
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base.Add(time.Hour), jobs.RunFailed, nil, "bad"), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobkit.RunOK, &seven, ""), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base.Add(time.Hour), jobkit.RunFailed, nil, "bad"), 90*24*time.Hour))
 
 	runs := snapshot(t, s, 10).Runs[KeyDaily]
 	require.Len(t, runs, 2)
 	require.True(t, runs[0].StartedAt.Equal(base.Add(time.Hour)))
-	require.Equal(t, jobs.RunFailed, runs[0].Status)
+	require.Equal(t, jobkit.RunFailed, runs[0].Status)
 	require.Nil(t, runs[0].Items)
 	require.Equal(t, "bad", runs[0].Error)
 	require.True(t, runs[1].StartedAt.Equal(base))
@@ -120,27 +120,27 @@ func runsNewestFirst(t *testing.T, s jobs.Store) {
 	require.NotEqual(t, runs[0].ID, runs[1].ID)
 }
 
-func runUpdatesStatus(t *testing.T, s jobs.Store) {
+func runUpdatesStatus(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobs.RunFailed, nil, "bad"), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobkit.RunFailed, nil, "bad"), 90*24*time.Hour))
 	st := snapshot(t, s, 10).Statuses[KeyDaily]
 	require.True(t, st.LastBeatAt.Equal(base.Add(time.Minute)), "the status takes the run's finish")
 	require.Nil(t, st.LastOKAt)
 	require.NotNil(t, st.LastErrorAt)
 	require.Equal(t, "bad", st.LastError)
 
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base.Add(time.Hour), jobs.RunInterrupted, nil, "context canceled"), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base.Add(time.Hour), jobkit.RunInterrupted, nil, "context canceled"), 90*24*time.Hour))
 	st = snapshot(t, s, 10).Statuses[KeyDaily]
 	require.NotNil(t, st.LastOKAt, "an interrupted run is not a failure of the job")
 	require.True(t, st.LastOKAt.Equal(base.Add(time.Hour+time.Minute)))
 }
 
-func retentionDropsOldRuns(t *testing.T, s jobs.Store) {
+func retentionDropsOldRuns(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
-	require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base, jobs.RunOK, nil, ""), 90*24*time.Hour))
-	require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base.Add(30*time.Hour), jobs.RunOK, nil, ""), 90*24*time.Hour))
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobs.RunOK, nil, ""), 90*24*time.Hour))
-	require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base.Add(48*time.Hour), jobs.RunOK, nil, ""), 24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base, jobkit.RunOK, nil, ""), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base.Add(30*time.Hour), jobkit.RunOK, nil, ""), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobkit.RunOK, nil, ""), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base.Add(48*time.Hour), jobkit.RunOK, nil, ""), 24*time.Hour))
 
 	ov := snapshot(t, s, 10)
 	require.Len(t, ov.Runs[KeyInterval], 2, "the run started 48 h before is gone, the one 18 h before stays")
@@ -148,10 +148,10 @@ func retentionDropsOldRuns(t *testing.T, s jobs.Store) {
 	require.Len(t, ov.Runs[KeyDaily], 1, "retention is per job")
 }
 
-func overviewCapsRuns(t *testing.T, s jobs.Store) {
+func overviewCapsRuns(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
 	for i := range 3 {
-		require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base.Add(time.Duration(i)*time.Hour), jobs.RunOK, nil, ""), 90*24*time.Hour))
+		require.NoError(t, s.WriteRun(ctx, run(KeyInterval, base.Add(time.Duration(i)*time.Hour), jobkit.RunOK, nil, ""), 90*24*time.Hour))
 	}
 	runs := snapshot(t, s, 2).Runs[KeyInterval]
 	require.Len(t, runs, 2)
@@ -159,48 +159,48 @@ func overviewCapsRuns(t *testing.T, s jobs.Store) {
 	require.True(t, runs[1].StartedAt.Equal(base.Add(time.Hour)))
 }
 
-func lastRunIgnoresInterrupted(t *testing.T, s jobs.Store) {
+func lastRunIgnoresInterrupted(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
 	last, err := s.LastRunAt(ctx, KeyDaily)
 	require.NoError(t, err)
 	require.True(t, last.IsZero())
 
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobs.RunFailed, nil, "bad"), 90*24*time.Hour))
-	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base.Add(time.Hour), jobs.RunInterrupted, nil, "context canceled"), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base, jobkit.RunFailed, nil, "bad"), 90*24*time.Hour))
+	require.NoError(t, s.WriteRun(ctx, run(KeyDaily, base.Add(time.Hour), jobkit.RunInterrupted, nil, "context canceled"), 90*24*time.Hour))
 	last, err = s.LastRunAt(ctx, KeyDaily)
 	require.NoError(t, err)
 	require.True(t, last.Equal(base), "a failed run counts, an interrupted one did not do the work")
 }
 
 // The actor is whatever the application calls its users: a UUID here, an e-mail address there.
-func pauseReplaced(t *testing.T, s jobs.Store) {
+func pauseReplaced(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
 	first, second := uuid.NewString(), "admin@example.com"
-	changed, err := s.SetPause(ctx, KeyInterval, &jobs.Pause{Reason: "SMTP provider down", PausedBy: first})
+	changed, err := s.SetPause(ctx, KeyInterval, &jobkit.Pause{Reason: "SMTP provider down", PausedBy: first})
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	require.Equal(t, map[jobs.Key]bool{KeyInterval: true}, settings(t, s).Paused)
+	require.Equal(t, map[jobkit.Key]bool{KeyInterval: true}, settings(t, s).Paused)
 	p := snapshot(t, s, 10).Pauses[KeyInterval]
 	require.Equal(t, "SMTP provider down", p.Reason)
 	require.Equal(t, first, p.PausedBy)
 	require.False(t, p.PausedAt.IsZero())
 
-	changed, err = s.SetPause(ctx, KeyInterval, &jobs.Pause{Reason: "second", PausedBy: second})
+	changed, err = s.SetPause(ctx, KeyInterval, &jobkit.Pause{Reason: "second", PausedBy: second})
 	require.NoError(t, err)
 	require.False(t, changed, "a new reason on a paused job does not flip it")
 	p = snapshot(t, s, 10).Pauses[KeyInterval]
 	require.Equal(t, "second", p.Reason)
 	require.Equal(t, second, p.PausedBy)
 
-	_, err = s.SetPause(ctx, KeyDaily, &jobs.Pause{Reason: "nobody"})
+	_, err = s.SetPause(ctx, KeyDaily, &jobkit.Pause{Reason: "nobody"})
 	require.NoError(t, err)
 	require.Empty(t, snapshot(t, s, 10).Pauses[KeyDaily].PausedBy)
 }
 
-func resumeReportsPaused(t *testing.T, s jobs.Store) {
+func resumeReportsPaused(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
-	_, err := s.SetPause(ctx, KeyInterval, &jobs.Pause{Reason: "maintenance"})
+	_, err := s.SetPause(ctx, KeyInterval, &jobkit.Pause{Reason: "maintenance"})
 	require.NoError(t, err)
 	was, err := s.SetPause(ctx, KeyInterval, nil)
 	require.NoError(t, err)
@@ -212,9 +212,9 @@ func resumeReportsPaused(t *testing.T, s jobs.Store) {
 }
 
 // A store keeps the change as it is given; what it means is the core's to decide on reading.
-func overrideRoundTrips(t *testing.T, s jobs.Store) {
+func overrideRoundTrips(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
-	want := map[jobs.Key]jobs.ScheduleChange{
+	want := map[jobkit.Key]jobkit.ScheduleChange{
 		KeyInterval: {Every: 30 * time.Minute},
 		KeyDaily:    {Hour: 5, Minute: 30},
 		KeyMonthly:  {Day: 5, Hour: 2, Minute: 15},
@@ -222,7 +222,7 @@ func overrideRoundTrips(t *testing.T, s jobs.Store) {
 	}
 	by := uuid.NewString()
 	for key, change := range want {
-		changed, err := s.SetSchedule(ctx, key, &jobs.Override{Change: change, ChangedBy: by})
+		changed, err := s.SetSchedule(ctx, key, &jobkit.Override{Change: change, ChangedBy: by})
 		require.NoError(t, err)
 		require.True(t, changed)
 	}
@@ -236,16 +236,16 @@ func overrideRoundTrips(t *testing.T, s jobs.Store) {
 		require.False(t, stored[key].ChangedAt.IsZero(), key)
 	}
 
-	changed, err := s.SetSchedule(ctx, KeyDaily, &jobs.Override{Change: jobs.ScheduleChange{Hour: 6}})
+	changed, err := s.SetSchedule(ctx, KeyDaily, &jobkit.Override{Change: jobkit.ScheduleChange{Hour: 6}})
 	require.NoError(t, err)
 	require.False(t, changed, "a second change replaces the first")
-	require.Equal(t, jobs.ScheduleChange{Hour: 6}, settings(t, s).Schedules[KeyDaily])
+	require.Equal(t, jobkit.ScheduleChange{Hour: 6}, settings(t, s).Schedules[KeyDaily])
 	require.Empty(t, snapshot(t, s, 10).Overrides[KeyDaily].ChangedBy)
 }
 
-func resetReportsOverride(t *testing.T, s jobs.Store) {
+func resetReportsOverride(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
-	_, err := s.SetSchedule(ctx, KeyInterval, &jobs.Override{Change: jobs.ScheduleChange{Every: 30 * time.Minute}})
+	_, err := s.SetSchedule(ctx, KeyInterval, &jobkit.Override{Change: jobkit.ScheduleChange{Every: 30 * time.Minute}})
 	require.NoError(t, err)
 	was, err := s.SetSchedule(ctx, KeyInterval, nil)
 	require.NoError(t, err)
@@ -256,7 +256,7 @@ func resetReportsOverride(t *testing.T, s jobs.Store) {
 	require.Empty(t, settings(t, s).Schedules)
 }
 
-func concurrentBeats(t *testing.T, s jobs.Store) {
+func concurrentBeats(t *testing.T, s jobkit.Store) {
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	for i := range 20 {
@@ -265,7 +265,7 @@ func concurrentBeats(t *testing.T, s jobs.Store) {
 			if i%2 == 0 {
 				key = KeyDaily
 			}
-			if err := s.WriteBeat(ctx, jobs.Beat{Job: key, At: base.Add(time.Duration(i) * time.Second), Host: "h"}); err != nil {
+			if err := s.WriteBeat(ctx, jobkit.Beat{Job: key, At: base.Add(time.Duration(i) * time.Second), Host: "h"}); err != nil {
 				t.Error(err)
 			}
 			if _, err := s.Snapshot(ctx, 5); err != nil {

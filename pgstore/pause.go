@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 // SetPause stamps paused_at on the database clock; pausing a paused job replaces its reason.
-func (s *Store) SetPause(ctx context.Context, key jobs.Key, p *jobs.Pause) (bool, error) {
+func (s *Store) SetPause(ctx context.Context, key jobkit.Key, p *jobkit.Pause) (bool, error) {
 	if p == nil {
 		tag, err := s.pool.Exec(ctx, s.sql(`DELETE FROM {schema}.job_pauses WHERE job = $1`), string(key))
 		if err != nil {
@@ -44,12 +44,12 @@ func actorOf(column *string) string {
 const selectPauses = `SELECT job, reason, paused_by, paused_at FROM {schema}.job_pauses`
 
 type pauseRow struct {
-	Job      jobs.Key
+	Job      jobkit.Key
 	Reason   string
 	PausedBy *string
 	PausedAt time.Time
 }
 
-func (r pauseRow) pause() jobs.Pause {
-	return jobs.Pause{Reason: r.Reason, PausedBy: actorOf(r.PausedBy), PausedAt: r.PausedAt}
+func (r pauseRow) pause() jobkit.Pause {
+	return jobkit.Pause{Reason: r.Reason, PausedBy: actorOf(r.PausedBy), PausedAt: r.PausedAt}
 }

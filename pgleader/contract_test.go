@@ -1,8 +1,8 @@
 package pgleader_test
 
 import (
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgleader"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/pgleader"
 )
 
-var _ jobs.LeaderProvider = (*pgleader.Provider)(nil)
+var _ jobkit.LeaderProvider = (*pgleader.Provider)(nil)

@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/pgstore"
 )
 
 func truncatePauses(t *testing.T) {
@@ -24,7 +24,7 @@ func TestSetPause_StampsTheDatabaseClockAndNilResumes(t *testing.T) {
 	store := pgstore.New(pool, "")
 	ctx := context.Background()
 
-	changed, err := store.SetPause(ctx, keyNotificationWorker, &jobs.Pause{Reason: "SMTP provider down", PausedBy: "admin@example.com", PausedAt: time.Unix(0, 0)})
+	changed, err := store.SetPause(ctx, keyNotificationWorker, &jobkit.Pause{Reason: "SMTP provider down", PausedBy: "admin@example.com", PausedAt: time.Unix(0, 0)})
 	require.NoError(t, err)
 	require.True(t, changed)
 

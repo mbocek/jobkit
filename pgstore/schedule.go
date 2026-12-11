@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 // SetSchedule stamps changed_at on the database clock; a second change replaces the first.
-func (s *Store) SetSchedule(ctx context.Context, key jobs.Key, o *jobs.Override) (bool, error) {
+func (s *Store) SetSchedule(ctx context.Context, key jobkit.Key, o *jobkit.Override) (bool, error) {
 	if o == nil {
 		tag, err := s.pool.Exec(ctx, s.sql(`DELETE FROM {schema}.job_schedules WHERE job = $1`), string(key))
 		if err != nil {
@@ -38,21 +38,21 @@ type scheduleChange struct {
 	Minute       int `json:"minute,omitempty"`
 }
 
-func changeJSON(c jobs.ScheduleChange) scheduleChange {
+func changeJSON(c jobkit.ScheduleChange) scheduleChange {
 	return scheduleChange{EverySeconds: int(c.Every / time.Second), Day: c.Day, Hour: c.Hour, Minute: c.Minute}
 }
 
-func (c scheduleChange) change() jobs.ScheduleChange {
-	return jobs.ScheduleChange{Every: time.Duration(c.EverySeconds) * time.Second, Day: c.Day, Hour: c.Hour, Minute: c.Minute}
+func (c scheduleChange) change() jobkit.ScheduleChange {
+	return jobkit.ScheduleChange{Every: time.Duration(c.EverySeconds) * time.Second, Day: c.Day, Hour: c.Hour, Minute: c.Minute}
 }
 
 type scheduleRow struct {
-	Job       jobs.Key
+	Job       jobkit.Key
 	Change    scheduleChange
 	ChangedBy *string
 	ChangedAt time.Time
 }
 
-func (r scheduleRow) override() jobs.Override {
-	return jobs.Override{Change: r.Change.change(), ChangedBy: actorOf(r.ChangedBy), ChangedAt: r.ChangedAt}
+func (r scheduleRow) override() jobkit.Override {
+	return jobkit.Override{Change: r.Change.change(), ChangedBy: actorOf(r.ChangedBy), ChangedAt: r.ChangedAt}
 }

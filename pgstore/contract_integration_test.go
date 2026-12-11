@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
-	"github.com/edumeal/edumeal-api/pkg/jobs/storetest"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/pgstore"
+	"github.com/mbocek/jobkit/storetest"
 )
 
 func TestPostgresStoreContract(t *testing.T) {
@@ -25,7 +25,7 @@ func TestPostgresStoreContractInItsOwnSchema(t *testing.T) {
 }
 
 func emptyStoreIn(schema string) storetest.NewStore {
-	return func(t *testing.T) jobs.Store {
+	return func(t *testing.T) jobkit.Store {
 		table := func(name string) string {
 			return pgx.Identifier{cmp.Or(schema, "platform"), name}.Sanitize()
 		}

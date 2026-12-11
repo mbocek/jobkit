@@ -1,4 +1,4 @@
-package jobs
+package jobkit
 
 import (
 	"errors"
@@ -6,8 +6,8 @@ import (
 )
 
 var (
-	ErrScheduleNotEditable = errors.New("jobs: this job's schedule cannot be changed")
-	ErrScheduleInvalid     = errors.New("jobs: schedule out of range for this job")
+	ErrScheduleNotEditable = errors.New("jobkit: this job's schedule cannot be changed")
+	ErrScheduleInvalid     = errors.New("jobkit: schedule out of range for this job")
 )
 
 // ScheduleChange is an admin's edit of a job's schedule, and what a Store keeps of it: the

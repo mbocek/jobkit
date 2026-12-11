@@ -2,11 +2,11 @@
 
 package pgstore_test
 
-import "github.com/edumeal/edumeal-api/pkg/jobs"
+import "github.com/mbocek/jobkit"
 
 const (
-	keyNotificationScheduler jobs.Key = "notification_scheduler"
-	keyEmailAuditCleanup     jobs.Key = "email_audit_cleanup"
-	keyGeocoder              jobs.Key = "geocoder"
-	keyNotificationWorker    jobs.Key = "notification_worker"
+	keyNotificationScheduler jobkit.Key = "notification_scheduler"
+	keyEmailAuditCleanup     jobkit.Key = "email_audit_cleanup"
+	keyGeocoder              jobkit.Key = "geocoder"
+	keyNotificationWorker    jobkit.Key = "notification_worker"
 )

@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
+	"github.com/mbocek/jobkit/pgstore"
 )
 
 // Start runs a throwaway Postgres 17 with the jobs schema; stop closes the pool and the container.

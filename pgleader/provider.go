@@ -7,14 +7,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 type Config struct {
 	Pool   *pgxpool.Pool // the one NewPool opens
 	Schema string        // holds leader_leases; empty = "platform"
 	Log    *slog.Logger
-	Hooks  func(key jobs.Key) Hooks // nil observes nothing
+	Hooks  func(key jobkit.Key) Hooks // nil observes nothing
 }
 
 // Hooks observe one job's leadership; neither may block.
@@ -32,7 +32,7 @@ func New(cfg Config) *Provider {
 	return &Provider{cfg: cfg}
 }
 
-func (p *Provider) Run(ctx context.Context, key jobs.Key, fn func(ctx context.Context)) {
+func (p *Provider) Run(ctx context.Context, key jobkit.Key, fn func(ctx context.Context)) {
 	opts := slices.Clone(p.opts)
 	if p.cfg.Hooks != nil {
 		opts = append(opts, withHooks(p.cfg.Hooks(key)))

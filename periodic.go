@@ -1,4 +1,4 @@
-package jobs
+package jobkit
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 // ErrNothingDue, returned from Do, records the cycle as a heartbeat: the job looked and found
 // nothing to do, which is neither a run nor a failure.
-var ErrNothingDue = errors.New("jobs: nothing was due")
+var ErrNothingDue = errors.New("jobkit: nothing was due")
 
 // Periodic runs Do on the job's schedule: every interval, or at each occurrence of a Calendar.
 type Periodic struct {
@@ -206,7 +206,7 @@ func (c *cycler) doRecovered(ctx context.Context, cycle Cycle) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			c.job.Log().Error("job cycle panicked", "panic", r, "stack", string(debug.Stack()))
-			err = fmt.Errorf("jobs: cycle panicked: %v", r)
+			err = fmt.Errorf("jobkit: cycle panicked: %v", r)
 		}
 	}()
 	return c.do(ctx, cycle)

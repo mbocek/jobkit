@@ -1,0 +1,100 @@
+version: "2"
+
+run:
+  build-tags:
+    - integration
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+linters:
+  enable:
+    # bugs & correctness
+    - errcheck
+    - govet
+    - staticcheck
+    - bodyclose
+    - noctx
+    - nilerr
+    - nilnesserr
+    - errorlint
+    - durationcheck
+    - exhaustive
+    - musttag
+    - copyloopvar
+
+    # code quality
+    - ineffassign
+    - unused
+    - unconvert
+    - goconst
+    - gocritic
+    - revive
+    - misspell
+    - dupword
+    - prealloc
+    - nakedret
+    - errname
+
+    # security
+    - gosec
+
+    # style & modernization
+    - modernize
+    - intrange
+    - fatcontext
+    - containedctx
+    - nestif
+
+  settings:
+    revive:
+      rules:
+        # `exported` is off: it demands a doc comment on every exported symbol,
+        # which mass-produces restatement. A comment here has to earn its place.
+        - name: unused-parameter
+        - name: blank-imports
+        - name: context-as-argument
+        - name: error-return
+        - name: error-strings
+        - name: increment-decrement
+        - name: var-naming
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+      # A string goconst would find here is a name at a boundary (a JSON key, a column, a map key),
+      # written where it is used on purpose.
+      ignore-string-values:
+        - '^[a-z][a-z0-9_]*$'
+        - '^\d'
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+        - style
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
+        - exitAfterDefer
+    nestif:
+      min-complexity: 5
+    nakedret:
+      max-func-lines: 30
+    exhaustive:
+      default-signifies-exhaustive: true
+    gosec:
+      excludes:
+        - G104  # unhandled errors on deferred Close - covered by errcheck
+
+  exclusions:
+    paths:
+      - vendor
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+          - goconst
+          - dupword
+          - noctx

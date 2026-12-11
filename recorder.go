@@ -1,4 +1,4 @@
-package jobs
+package jobkit
 
 import (
 	"cmp"

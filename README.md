@@ -4,34 +4,36 @@ Background jobs for a Go service that runs on several replicas: one loop per job
 where a job must run once per fleet, an admin's pause and schedule override, and a record of every
 heartbeat and run for an overview page.
 
-The core (`jobs`) depends on nothing but the standard library, and knows no database. It has two extension points, `Store` and `LeaderProvider`, each with a contract
+The core (`jobkit`) depends on nothing but the standard library, and knows no database. It has two extension points, `Store` and `LeaderProvider`, each with a contract
 test an implementation runs against; the Postgres implementations beside it pass both.
 
 | Package | What it is |
 |---------|------------|
-| `jobs` | The catalog types, `Job`, `New` and the `Scheduler`, the `Runner`s `Periodic` and `Polled`, the `Handle` a runner of its own gets, the `Store`, `LeaderProvider` and `Calendar` interfaces |
-| `jobs/pgstore` | `Store` on Postgres (`job_*` tables in a schema of your choice) and `EnsureSchema` |
-| `jobs/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
-| `jobs/cron` | `cron.Schedule`, a `Calendar` from a five-field cron expression |
-| `jobs/memstore` | `Store` in memory, for tests and a single process |
-| `jobs/storetest` | The contract every `Store` must pass: `storetest.Run(t, newStore)` |
-| `jobs/leadertest` | The contract every `LeaderProvider` for a fleet must pass: `leadertest.Run(t, newProvider)` |
+| `jobkit` | The catalog types, `Job`, `New` and the `Scheduler`, the `Runner`s `Periodic` and `Polled`, the `Handle` a runner of its own gets, the `Store`, `LeaderProvider` and `Calendar` interfaces |
+| `jobkit/pgstore` | `Store` on Postgres (`job_*` tables in a schema of your choice) and `EnsureSchema` |
+| `jobkit/pgleader` | `LeaderProvider` on a lease in `platform.leader_leases` |
+| `jobkit/cron` | `cron.Schedule`, a `Calendar` from a five-field cron expression |
+| `jobkit/memstore` | `Store` in memory, for tests and a single process |
+| `jobkit/storetest` | The contract every `Store` must pass: `storetest.Run(t, newStore)` |
+| `jobkit/leadertest` | The contract every `LeaderProvider` for a fleet must pass: `leadertest.Run(t, newProvider)` |
 
 ## Use
 
-The module is `github.com/edumeal/edumeal-api/pkg/jobs`, inside the private `edumeal-api`
-repository: another repository fetches it with `GOPRIVATE=github.com/edumeal/*` and a tag named
-`pkg/jobs/vX.Y.Z`; edumeal itself takes it through a `replace` to `./pkg/jobs`. Only the
+```sh
+go get github.com/mbocek/jobkit@latest
+```
+
+Requires Go 1.27. Releases are tags `vX.Y.Z`; until `v1` a minor version may break the API. Only the
 integration tests use `testcontainers` (and Docker); a consumer that does not run them never
 builds it.
 
 `example_test.go` is the smallest complete program and is compiled and run with the tests.
 
 ```go
-catalog := []jobs.Definition{
-	{Key: "cleanup", Kind: jobs.KindRun, Schedule: jobs.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
+catalog := []jobkit.Definition{
+	{Key: "cleanup", Kind: jobkit.KindRun, Schedule: jobkit.Interval{Every: time.Hour}, MaxSilence: 3 * time.Hour},
 }
-scheduler := jobs.New(jobs.Config{
+scheduler := jobkit.New(jobkit.Config{
 	Catalog: catalog,
 	Store:   pgstore.New(pool, "platform"),
 	Leaders: pgleader.New(pgleader.Config{Pool: leaderPool, Schema: "platform", Log: logger}), // nil: this process leads every job
@@ -39,7 +41,7 @@ scheduler := jobs.New(jobs.Config{
 	Log:     logger,
 })
 
-scheduler.Register(jobs.Job{Key: "cleanup", Runner: jobs.Periodic{Do: cleanupOnce, RunAtStart: true}})
+scheduler.Register(jobkit.Job{Key: "cleanup", Runner: jobkit.Periodic{Do: cleanupOnce, RunAtStart: true}})
 wg.Go(func() { scheduler.Run(ctx) })
 ```
 
@@ -72,7 +74,7 @@ A `Definition` is the job as the application knows it, whether or not this proce
   start of a leadership term or when the job is resumed: a deploy, crash, lost lease or pause at
   that moment would otherwise push the work to the next day (month). `Do` must then be safe to
   repeat for one occurrence. Zero catches nothing up.
-- `Editable` lets an admin override the schedule, which must then implement `jobs.Editable`:
+- `Editable` lets an admin override the schedule, which must then implement `jobkit.Editable`:
   `Interval`, `Daily` and `Monthly` do, a cron schedule does not. An `Interval`'s
   `Min`, `Max` and `Step` bound its override (zero `Max` is unbounded, zero `Step` any whole
   second, and never below one); a calendar override keeps the zone of the default.
@@ -89,24 +91,24 @@ application then builds from that configuration, so a job not running on this pr
 the schedule it would run on.
 
 ```go
-jobs.Job{
+jobkit.Job{
 	Key:    "report_send",
-	Runner: jobs.Periodic{...}, // or the job's own loop, see below
+	Runner: jobkit.Periodic{...}, // or the job's own loop, see below
 }
 
-jobs.Periodic{
-	Do:         func(ctx context.Context, cycle jobs.Cycle) error { ... },
+jobkit.Periodic{
+	Do:         func(ctx context.Context, cycle jobkit.Cycle) error { ... },
 	RunAtStart: false, // an interval job: run at once in every leadership term
 }
 
-jobs.Polled{
+jobkit.Polled{
 	Every:      time.Minute, // a fixed loop period the admin's schedule does not move
-	Do:         func(ctx context.Context, cycle jobs.Cycle) error { ... },
+	Do:         func(ctx context.Context, cycle jobkit.Cycle) error { ... },
 	RunAtStart: false,
 }
 ```
 
-A `Runner` is anything with `Run(ctx, jobs.Handle)`. The scheduler cycles two of them: `Periodic`
+A `Runner` is anything with `Run(ctx, jobkit.Handle)`. The scheduler cycles two of them: `Periodic`
 runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Polled` runs it every
 `Every` and leaves to `Do` what is due. In both:
 
@@ -118,7 +120,7 @@ runs `Do` on the schedule (an interval, or each occurrence of a `Calendar`), `Po
 - `cycle.First` is the first cycle of a leadership term; state a job keeps between cycles resets
   there, so none of it survives a lost lease.
 - `cycle.Count(n)` records how many items the run handled.
-- `Do` returns the cycle's error. `jobs.ErrNothingDue`, wrapped or not, records a heartbeat instead
+- `Do` returns the cycle's error. `jobkit.ErrNothingDue`, wrapped or not, records a heartbeat instead
   of a run. A run that ends because `ctx` ended is recorded as interrupted, not failed.
 - A `Daily` or `Monthly` job runs at most once per day (month), across restarts and leadership
   handovers too: the last run is read back from the store. It must therefore be `KindRun`, and a
@@ -136,16 +138,16 @@ A job that keeps its own loop (its own back-off, several workers per replica) is
 It gets a `Handle` bound to its key:
 
 ```go
-func (w *Outbox) Run(ctx context.Context, job jobs.Handle) {
+func (w *Outbox) Run(ctx context.Context, job jobkit.Handle) {
 	for ctx.Err() == nil {
 		job.Beat(ctx, err) // written at most once a minute, at once when err flips
 		if job.Paused() { ... }
-		every, _ := job.Schedule().(jobs.Interval) // the admin's override included
+		every, _ := job.Schedule().(jobkit.Interval) // the admin's override included
 		...
 	}
 }
 
-scheduler.Register(jobs.Job{Key: "outbox", Runner: outbox})
+scheduler.Register(jobkit.Job{Key: "outbox", Runner: outbox})
 ```
 
 The `Handle` is everything a runner gets from the scheduler. Recording a run is `Periodic`'s and
@@ -200,21 +202,21 @@ as it is recorded, whether or not the store took it, for a counter.
 
 ## Extending
 
-**A runner.** Implement `jobs.Runner` on top of the `Handle`. Two optional interfaces let it speak
+**A runner.** Implement `jobkit.Runner` on top of the `Handle`. Two optional interfaces let it speak
 at `Register`: `ScheduleValidator` refuses a schedule it cannot run (`Register` panics with the
 error), and `FixedSilence` keeps the job's `MaxSilence` when an admin lengthens its interval,
 for a runner that beats on its own clock, as `Polled` does.
 
-**A calendar.** Implement `jobs.Calendar`: `String()` and `Next(t)`, the first occurrence strictly
-after `t`, zero when there is none. `Periodic` fires it at each occurrence. `jobs/cron` is one. A schedule
-an admin may change also implements `jobs.Editable`: `Edit(change)` returns the override of its own
+**A calendar.** Implement `jobkit.Calendar`: `String()` and `Next(t)`, the first occurrence strictly
+after `t`, zero when there is none. `Periodic` fires it at each occurrence. `jobkit/cron` is one. A schedule
+an admin may change also implements `jobkit.Editable`: `Edit(change)` returns the override of its own
 type, or `ErrScheduleInvalid`.
 
-**A store.** Implement `jobs.Store` and run the contract against it:
+**A store.** Implement `jobkit.Store` and run the contract against it:
 
 ```go
 func TestContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) jobs.Store { return newEmptyStore() })
+	storetest.Run(t, func(t *testing.T) jobkit.Store { return newEmptyStore() })
 }
 ```
 
@@ -226,7 +228,7 @@ take, left by a release where it had another schedule type or looser bounds, doe
 reset. `WriteRun` stores the run, updates the job's status and drops its runs older than the
 retention (`Config.RunRetention`, 90 days unless set) in one step. `memstore` is the shortest complete implementation.
 
-**Leader election.** Implement `jobs.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
+**Leader election.** Implement `jobkit.LeaderProvider`: `Run(ctx, key, fn)` calls `fn` with a
 context that ends when this replica stops leading, and keeps contending until `ctx` ends. `fn`
 must return soon after its context ends, because the next leader may start as soon as the lease
 is free. Run the contract against it, with timings fast enough to hand over within
@@ -234,7 +236,7 @@ is free. Run the contract against it, with timings fast enough to hand over with
 
 ```go
 func TestContract(t *testing.T) {
-	leadertest.Run(t, func(t *testing.T) jobs.LeaderProvider { return newProviderOnSharedBackend() })
+	leadertest.Run(t, func(t *testing.T) jobkit.LeaderProvider { return newProviderOnSharedBackend() })
 }
 ```
 
@@ -265,7 +267,6 @@ The tables live in one schema, `platform` unless `pgstore.New`, `pgleader.Config
 `EnsureSchema` name another; all three must name the same one.
 `pgstore.EnsureSchema(ctx, pool, schema)` creates the schema and its five tables when they are
 missing. An application that migrates its own database copies `pgstore/schema.sql` into a migration
-instead, with `{schema}` replaced, and should test that the two do not drift (edumeal does, in
-`internal/jobcatalog/schema_integration_test.go`).
+instead, with `{schema}` replaced, and should test that the two do not drift.
 
 The logger is a `*slog.Logger`; every line carries `job` and a `component`.

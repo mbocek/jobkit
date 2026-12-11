@@ -1,4 +1,4 @@
-module github.com/edumeal/edumeal-api/pkg/jobs
+module github.com/mbocek/jobkit
 
 go 1.27.1
 

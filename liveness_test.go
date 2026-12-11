@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
-func livenessOf(t *testing.T, sched *jobs.Scheduler, key jobs.Key) jobs.Liveness {
+func livenessOf(t *testing.T, sched *jobkit.Scheduler, key jobkit.Key) jobkit.Liveness {
 	t.Helper()
 	for _, l := range sched.Liveness() {
 		if l.Key == key {
@@ -21,13 +21,13 @@ func livenessOf(t *testing.T, sched *jobs.Scheduler, key jobs.Key) jobs.Liveness
 		}
 	}
 	t.Fatalf("%s is not live", key)
-	return jobs.Liveness{}
+	return jobkit.Liveness{}
 }
 
 func TestLiveness_NothingBeforeRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error { return nil }}})
+		h.sched.Register(jobkit.Job{Key: schedPoller, Runner: jobkit.Periodic{Do: func(context.Context, jobkit.Cycle) error { return nil }}})
 
 		require.Empty(t, h.sched.Liveness())
 	})
@@ -37,7 +37,7 @@ func TestLiveness_AJobThatNeverBeatsCountsFromTheStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 		h := newHarness(t, start)
-		h.sched.Register(jobs.Job{Key: schedShift, Runner: jobs.RunnerFunc(func(ctx context.Context, _ jobs.Handle) { <-ctx.Done() })})
+		h.sched.Register(jobkit.Job{Key: schedShift, Runner: jobkit.RunnerFunc(func(ctx context.Context, _ jobkit.Handle) { <-ctx.Done() })})
 		h.start(t)
 		synctest.Wait()
 		time.Sleep(time.Hour)
@@ -49,7 +49,7 @@ func TestLiveness_AJobThatNeverBeatsCountsFromTheStart(t *testing.T) {
 func TestLiveness_FollowsEveryBeatEvenUnwrittenOnes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		h.sched.Register(jobs.Job{Key: schedPoller, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error { return nil }}})
+		h.sched.Register(jobkit.Job{Key: schedPoller, Runner: jobkit.Periodic{Do: func(context.Context, jobkit.Cycle) error { return nil }}})
 		h.start(t)
 
 		time.Sleep(40 * time.Second) // two cycles, one beat written: the second is throttled
@@ -65,7 +65,7 @@ func TestLiveness_CarriesTheStretchedSilenceAndThePause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		h.store.pause(schedLeader)
-		h.sched.Register(jobs.Job{Key: schedLeader, Runner: jobs.Periodic{Do: func(context.Context, jobs.Cycle) error { return nil }}})
+		h.sched.Register(jobkit.Job{Key: schedLeader, Runner: jobkit.Periodic{Do: func(context.Context, jobkit.Cycle) error { return nil }}})
 		h.start(t)
 		synctest.Wait()
 
@@ -79,14 +79,14 @@ func TestLiveness_CarriesTheStretchedSilenceAndThePause(t *testing.T) {
 func TestOnRun_HearsARunTheStoreRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
-		heard := make(chan jobs.Run, 1)
-		sched := jobs.New(jobs.Config{
+		heard := make(chan jobkit.Run, 1)
+		sched := jobkit.New(jobkit.Config{
 			Catalog: schedulerDefinitions(),
 			Store:   refusingRunStore{},
 			Log:     slog.New(slog.DiscardHandler),
-			OnRun:   func(r jobs.Run) { heard <- r },
+			OnRun:   func(r jobkit.Run) { heard <- r },
 		})
-		sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) error {
+		sched.Register(jobkit.Job{Key: schedRun, Runner: jobkit.Periodic{RunAtStart: true, Do: func(context.Context, jobkit.Cycle) error {
 			return errors.New("boom")
 		}}})
 		ctx, cancel := context.WithCancel(t.Context())
@@ -95,7 +95,7 @@ func TestOnRun_HearsARunTheStoreRefused(t *testing.T) {
 
 		run := received(t, heard)
 		require.Equal(t, schedRun, run.Job)
-		require.Equal(t, jobs.RunFailed, run.Status)
+		require.Equal(t, jobkit.RunFailed, run.Status)
 		cancel()
 		<-done
 	})
@@ -103,6 +103,6 @@ func TestOnRun_HearsARunTheStoreRefused(t *testing.T) {
 
 type refusingRunStore struct{ nopStore }
 
-func (refusingRunStore) WriteRun(context.Context, jobs.Run, time.Duration) error {
+func (refusingRunStore) WriteRun(context.Context, jobkit.Run, time.Duration) error {
 	return errStoreDown
 }

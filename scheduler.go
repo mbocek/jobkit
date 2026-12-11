@@ -1,4 +1,4 @@
-package jobs
+package jobkit
 
 import (
 	"cmp"
@@ -69,10 +69,10 @@ type scheduledJob struct {
 // bug caught at startup.
 func New(cfg Config) *Scheduler {
 	if cfg.Store == nil {
-		panic("jobs: Config has no Store")
+		panic("jobkit: Config has no Store")
 	}
 	if err := validateCatalog(cfg.Catalog); err != nil {
-		panic("jobs: " + err.Error())
+		panic("jobkit: " + err.Error())
 	}
 	leaders := cfg.Leaders
 	if leaders == nil {
@@ -98,21 +98,21 @@ func (s *Scheduler) Paused(key Key) bool {
 // that contradict its schedule and once Run has started: that is a wiring bug caught at startup.
 func (s *Scheduler) Register(job Job) {
 	if s.running.Load() {
-		panic(fmt.Sprintf("jobs: %q registered after Run started", job.Key))
+		panic(fmt.Sprintf("jobkit: %q registered after Run started", job.Key))
 	}
 	def, ok := s.reg.definitionOf(job.Key)
 	if !ok {
-		panic(fmt.Sprintf("jobs: %q is not in the catalog", job.Key))
+		panic(fmt.Sprintf("jobkit: %q is not in the catalog", job.Key))
 	}
 	if job.Runner == nil {
-		panic(fmt.Sprintf("jobs: %q has no Runner", job.Key))
+		panic(fmt.Sprintf("jobkit: %q has no Runner", job.Key))
 	}
 	if s.registered(job.Key) {
-		panic(fmt.Sprintf("jobs: %q registered twice", job.Key))
+		panic(fmt.Sprintf("jobkit: %q registered twice", job.Key))
 	}
 	if v, ok := job.Runner.(ScheduleValidator); ok {
 		if err := v.ValidateSchedule(def.Schedule); err != nil {
-			panic(fmt.Sprintf("jobs: %q: %v", job.Key, err))
+			panic(fmt.Sprintf("jobkit: %q: %v", job.Key, err))
 		}
 	}
 	if f, ok := job.Runner.(FixedSilence); ok {
@@ -131,7 +131,7 @@ func (s *Scheduler) registered(key Key) bool {
 // A second Run panics: it would start every job a second time in this process.
 func (s *Scheduler) Run(ctx context.Context) {
 	if !s.running.CompareAndSwap(false, true) {
-		panic("jobs: Run called twice")
+		panic("jobkit: Run called twice")
 	}
 	started := time.Now()
 	s.started.Store(&started)

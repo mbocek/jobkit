@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -10,17 +10,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/memstore"
 )
 
-func newMemSettings() (*jobs.SettingsCache, *memstore.Store) {
+func newMemSettings() (*jobkit.SettingsCache, *memstore.Store) {
 	store := memstore.New()
-	return jobs.NewSettingsCache(store, slog.New(slog.DiscardHandler)), store
+	return jobkit.NewSettingsCache(store, slog.New(slog.DiscardHandler)), store
 }
 
-func cleanupHandle(settings *jobs.SettingsCache) jobs.Handle {
-	return jobs.NewHandle(jobs.Definition{Key: recCleanup, Schedule: jobs.Interval{Every: 24 * time.Hour}, Editable: true}, nil, settings)
+func cleanupHandle(settings *jobkit.SettingsCache) jobkit.Handle {
+	return jobkit.NewHandle(jobkit.Definition{Key: recCleanup, Schedule: jobkit.Interval{Every: 24 * time.Hour}, Editable: true}, nil, settings)
 }
 
 func TestSettings_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
@@ -41,7 +41,7 @@ func TestSettings_RefreshPicksUpPausesMadeElsewhere(t *testing.T) {
 }
 
 func TestSettings_FailedRefreshKeepsTheLastKnownPauses(t *testing.T) {
-	settings := jobs.NewSettingsCache(failingStore{}, slog.New(slog.DiscardHandler))
+	settings := jobkit.NewSettingsCache(failingStore{}, slog.New(slog.DiscardHandler))
 	settings.SetPaused(recPoller, true)
 
 	require.ErrorIs(t, settings.Refresh(context.Background()), errStoreDown)
@@ -74,21 +74,21 @@ func TestSettings_RefreshPicksUpScheduleOverrides(t *testing.T) {
 	settings, store := newMemSettings()
 	ctx := context.Background()
 	job := cleanupHandle(settings)
-	require.Equal(t, jobs.Interval{Every: 24 * time.Hour}, job.Schedule())
+	require.Equal(t, jobkit.Interval{Every: 24 * time.Hour}, job.Schedule())
 
-	overrideInStore(t, store, recCleanup, jobs.ScheduleChange{Every: 15 * time.Minute})
+	overrideInStore(t, store, recCleanup, jobkit.ScheduleChange{Every: 15 * time.Minute})
 	require.NoError(t, settings.Refresh(ctx))
-	require.Equal(t, jobs.Interval{Every: 15 * time.Minute}, job.Schedule())
+	require.Equal(t, jobkit.Interval{Every: 15 * time.Minute}, job.Schedule())
 
 	settings.ResetSchedule(recCleanup)
-	require.Equal(t, jobs.Interval{Every: 24 * time.Hour}, job.Schedule())
+	require.Equal(t, jobkit.Interval{Every: 24 * time.Hour}, job.Schedule())
 }
 
 func TestSettings_AnOverrideOfAnotherTypeDoesNotApply(t *testing.T) {
 	settings, _ := newMemSettings()
-	settings.SetSchedule(recCleanup, jobs.ScheduleChange{Hour: 3})
+	settings.SetSchedule(recCleanup, jobkit.ScheduleChange{Hour: 3})
 
-	require.Equal(t, jobs.Interval{Every: 24 * time.Hour}, cleanupHandle(settings).Schedule(),
+	require.Equal(t, jobkit.Interval{Every: 24 * time.Hour}, cleanupHandle(settings).Schedule(),
 		"an override left by a release where the job had another schedule")
 }
 
@@ -97,10 +97,10 @@ func TestWaitForInterval_FollowsAShorterOverride(t *testing.T) {
 		start := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 		travelTo(start)
 		settings, _ := newMemSettings()
-		settings.SetSchedule(recCleanup, jobs.ScheduleChange{Every: time.Minute})
+		settings.SetSchedule(recCleanup, jobkit.ScheduleChange{Every: time.Minute})
 
 		done := make(chan bool, 1)
-		go func() { done <- jobs.WaitForInterval(context.Background(), cleanupHandle(settings), start) }()
+		go func() { done <- jobkit.WaitForInterval(context.Background(), cleanupHandle(settings), start) }()
 
 		time.Sleep(time.Minute)
 
@@ -113,7 +113,7 @@ func TestWaitForInterval_StopsWithTheContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.False(t, jobs.WaitForInterval(ctx, cleanupHandle(settings), time.Now()))
+	require.False(t, jobkit.WaitForInterval(ctx, cleanupHandle(settings), time.Now()))
 }
 
 func TestWaitForInterval_TakesAShorterOverrideAtOnce(t *testing.T) {
@@ -121,11 +121,11 @@ func TestWaitForInterval_TakesAShorterOverrideAtOnce(t *testing.T) {
 		settings, _ := newMemSettings()
 		since := time.Now()
 		done := make(chan bool, 1)
-		go func() { done <- jobs.WaitForInterval(t.Context(), cleanupHandle(settings), since) }()
+		go func() { done <- jobkit.WaitForInterval(t.Context(), cleanupHandle(settings), since) }()
 		synctest.Wait()
 
 		time.Sleep(time.Second)
-		settings.SetSchedule(recCleanup, jobs.ScheduleChange{Every: 2 * time.Second})
+		settings.SetSchedule(recCleanup, jobkit.ScheduleChange{Every: 2 * time.Second})
 		time.Sleep(time.Second)
 
 		require.True(t, received(t, done), "the override counts from since, not from the next wake")
@@ -136,7 +136,7 @@ func TestHandle_LastRunSkipsAnInterruptedRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 		rec, store := newMemRecorder()
-		job := jobs.NewHandle(jobs.Definition{Key: recDigest}, rec, nil)
+		job := jobkit.NewHandle(jobkit.Definition{Key: recDigest}, rec, nil)
 		ctx := context.Background()
 		last, err := job.LastRun(ctx)
 		require.NoError(t, err)
@@ -144,8 +144,8 @@ func TestHandle_LastRunSkipsAnInterruptedRun(t *testing.T) {
 
 		ok := time.Now().Add(-2 * time.Hour)
 		interrupted := time.Now().Add(-time.Hour)
-		require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: ok, FinishedAt: ok, Status: jobs.RunOK, Host: "a"}, 90*24*time.Hour))
-		require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: recDigest, StartedAt: interrupted, FinishedAt: interrupted, Status: jobs.RunInterrupted, Host: "a"}, 90*24*time.Hour))
+		require.NoError(t, store.WriteRun(ctx, jobkit.Run{Job: recDigest, StartedAt: ok, FinishedAt: ok, Status: jobkit.RunOK, Host: "a"}, 90*24*time.Hour))
+		require.NoError(t, store.WriteRun(ctx, jobkit.Run{Job: recDigest, StartedAt: interrupted, FinishedAt: interrupted, Status: jobkit.RunInterrupted, Host: "a"}, 90*24*time.Hour))
 
 		last, err = job.LastRun(ctx)
 		require.NoError(t, err)
@@ -154,9 +154,9 @@ func TestHandle_LastRunSkipsAnInterruptedRun(t *testing.T) {
 }
 
 func TestHandle_LastRunReportsAFailedRead(t *testing.T) {
-	rec := jobs.NewRecorder(failingStore{}, "api-test", slog.New(slog.DiscardHandler))
+	rec := jobkit.NewRecorder(failingStore{}, "api-test", slog.New(slog.DiscardHandler))
 
-	_, err := jobs.NewHandle(jobs.Definition{Key: recDigest}, rec, nil).LastRun(context.Background())
+	_, err := jobkit.NewHandle(jobkit.Definition{Key: recDigest}, rec, nil).LastRun(context.Background())
 
 	require.ErrorIs(t, err, errStoreDown)
 }
@@ -166,7 +166,7 @@ func TestHandle_ChangedFiresOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing
 		h := newAdminHarness(t)
 		h.register(testInterval)
 		changed := make(chan struct{}, 1)
-		h.sched.Register(jobs.Job{Key: testDaily, Runner: jobs.RunnerFunc(func(ctx context.Context, job jobs.Handle) {
+		h.sched.Register(jobkit.Job{Key: testDaily, Runner: jobkit.RunnerFunc(func(ctx context.Context, job jobkit.Handle) {
 			for {
 				select {
 				case <-ctx.Done():
@@ -192,14 +192,14 @@ func TestHandle_ChangedFiresOnAPauseAndNotOnARefreshOfTheSameSettings(t *testing
 	})
 }
 
-func pauseInStore(t *testing.T, store jobs.Store, key jobs.Key, reason string) {
+func pauseInStore(t *testing.T, store jobkit.Store, key jobkit.Key, reason string) {
 	t.Helper()
-	_, err := store.SetPause(context.Background(), key, &jobs.Pause{Reason: reason})
+	_, err := store.SetPause(context.Background(), key, &jobkit.Pause{Reason: reason})
 	require.NoError(t, err)
 }
 
-func overrideInStore(t *testing.T, store jobs.Store, key jobs.Key, change jobs.ScheduleChange) {
+func overrideInStore(t *testing.T, store jobkit.Store, key jobkit.Key, change jobkit.ScheduleChange) {
 	t.Helper()
-	_, err := store.SetSchedule(context.Background(), key, &jobs.Override{Change: change})
+	_, err := store.SetSchedule(context.Background(), key, &jobkit.Override{Change: change})
 	require.NoError(t, err)
 }

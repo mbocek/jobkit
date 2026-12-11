@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 type Store struct {
@@ -52,7 +52,7 @@ type statusExecer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-func (s *Store) upsertStatus(ctx context.Context, db statusExecer, key jobs.Key, at time.Time, host string, failed bool, errText string) error {
+func (s *Store) upsertStatus(ctx context.Context, db statusExecer, key jobkit.Key, at time.Time, host string, failed bool, errText string) error {
 	if failed {
 		_, execErr := db.Exec(ctx, s.sql(upsertStatusError), string(key), at, host, errText)
 		return execErr
@@ -61,7 +61,7 @@ func (s *Store) upsertStatus(ctx context.Context, db statusExecer, key jobs.Key,
 	return execErr
 }
 
-func (s *Store) WriteBeat(ctx context.Context, b jobs.Beat) error {
+func (s *Store) WriteBeat(ctx context.Context, b jobkit.Beat) error {
 	return s.upsertStatus(ctx, s.pool, b.Job, b.At, b.Host, b.Failed, storableText(b.Error))
 }
 
@@ -70,7 +70,7 @@ func storableText(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
-func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Duration) error {
+func (s *Store) WriteRun(ctx context.Context, run jobkit.Run, retention time.Duration) error {
 	run.Error = storableText(run.Error)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -84,7 +84,7 @@ func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Durat
 		string(run.Job), run.StartedAt, run.FinishedAt, string(run.Status), run.Items, run.Error, run.Host); err != nil {
 		return err
 	}
-	if err := s.upsertStatus(ctx, tx, run.Job, run.FinishedAt, run.Host, run.Status == jobs.RunFailed, run.Error); err != nil {
+	if err := s.upsertStatus(ctx, tx, run.Job, run.FinishedAt, run.Host, run.Status == jobkit.RunFailed, run.Error); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx,
@@ -95,7 +95,7 @@ func (s *Store) WriteRun(ctx context.Context, run jobs.Run, retention time.Durat
 	return tx.Commit(ctx)
 }
 
-func (s *Store) LastRunAt(ctx context.Context, key jobs.Key) (time.Time, error) {
+func (s *Store) LastRunAt(ctx context.Context, key jobkit.Key) (time.Time, error) {
 	var last *time.Time
 	if err := s.pool.QueryRow(ctx,
 		s.sql(`SELECT max(started_at) FROM {schema}.job_runs WHERE job = $1 AND status <> 'interrupted'`),
@@ -129,18 +129,18 @@ const (
 )
 
 type leaseRow struct {
-	Job       jobs.Key
+	Job       jobkit.Key
 	ExpiresAt time.Time
 	Held      bool
 }
 
 // Snapshot reads its five tables in one round trip.
-func (s *Store) Snapshot(ctx context.Context, runsPerJob int) (jobs.Snapshot, error) {
-	var snap jobs.Snapshot
+func (s *Store) Snapshot(ctx context.Context, runsPerJob int) (jobkit.Snapshot, error) {
+	var snap jobkit.Snapshot
 	batch := &pgx.Batch{}
 	batch.Queue(s.sql(selectStatuses)).Query(func(rows pgx.Rows) (err error) {
-		snap.Statuses, err = collectByJob(rows, pgx.RowToStructByPos[jobs.Status],
-			func(st jobs.Status) (jobs.Key, jobs.Status) { return st.Job, st })
+		snap.Statuses, err = collectByJob(rows, pgx.RowToStructByPos[jobkit.Status],
+			func(st jobkit.Status) (jobkit.Key, jobkit.Status) { return st.Job, st })
 		return err
 	})
 	batch.Queue(s.sql(selectNewestRuns), runsPerJob).Query(func(rows pgx.Rows) (err error) {
@@ -149,53 +149,53 @@ func (s *Store) Snapshot(ctx context.Context, runsPerJob int) (jobs.Snapshot, er
 	})
 	batch.Queue(s.sql(selectLeases)).Query(func(rows pgx.Rows) (err error) {
 		snap.Leases, err = collectByJob(rows, pgx.RowToStructByPos[leaseRow],
-			func(r leaseRow) (jobs.Key, jobs.Lease) {
-				return r.Job, jobs.Lease{ExpiresAt: r.ExpiresAt, Held: r.Held}
+			func(r leaseRow) (jobkit.Key, jobkit.Lease) {
+				return r.Job, jobkit.Lease{ExpiresAt: r.ExpiresAt, Held: r.Held}
 			})
 		return err
 	})
 	batch.Queue(s.sql(selectPauses)).Query(func(rows pgx.Rows) (err error) {
 		snap.Pauses, err = collectByJob(rows, pgx.RowToStructByPos[pauseRow],
-			func(r pauseRow) (jobs.Key, jobs.Pause) { return r.Job, r.pause() })
+			func(r pauseRow) (jobkit.Key, jobkit.Pause) { return r.Job, r.pause() })
 		return err
 	})
 	batch.Queue(s.sql(selectSchedules)).Query(func(rows pgx.Rows) (err error) {
 		snap.Overrides, err = collectByJob(rows, pgx.RowToStructByPos[scheduleRow],
-			func(r scheduleRow) (jobs.Key, jobs.Override) { return r.Job, r.override() })
+			func(r scheduleRow) (jobkit.Key, jobkit.Override) { return r.Job, r.override() })
 		return err
 	})
 	if err := s.pool.SendBatch(ctx, batch).Close(); err != nil {
-		return jobs.Snapshot{}, err
+		return jobkit.Snapshot{}, err
 	}
 	return snap, nil
 }
 
-func (s *Store) Settings(ctx context.Context) (jobs.Settings, error) {
-	var settings jobs.Settings
+func (s *Store) Settings(ctx context.Context) (jobkit.Settings, error) {
+	var settings jobkit.Settings
 	batch := &pgx.Batch{}
 	batch.Queue(s.sql(`SELECT job FROM {schema}.job_pauses`)).Query(func(rows pgx.Rows) (err error) {
-		settings.Paused, err = collectByJob(rows, pgx.RowTo[jobs.Key],
-			func(key jobs.Key) (jobs.Key, bool) { return key, true })
+		settings.Paused, err = collectByJob(rows, pgx.RowTo[jobkit.Key],
+			func(key jobkit.Key) (jobkit.Key, bool) { return key, true })
 		return err
 	})
 	batch.Queue(s.sql(selectSchedules)).Query(func(rows pgx.Rows) (err error) {
 		settings.Schedules, err = collectByJob(rows, pgx.RowToStructByPos[scheduleRow],
-			func(r scheduleRow) (jobs.Key, jobs.ScheduleChange) { return r.Job, r.Change.change() })
+			func(r scheduleRow) (jobkit.Key, jobkit.ScheduleChange) { return r.Job, r.Change.change() })
 		return err
 	})
 	if err := s.pool.SendBatch(ctx, batch).Close(); err != nil {
-		return jobs.Settings{}, err
+		return jobkit.Settings{}, err
 	}
 	return settings, nil
 }
 
 // collectByJob keys a map by what entry makes of each scanned row.
-func collectByJob[R, V any](rows pgx.Rows, scan pgx.RowToFunc[R], entry func(R) (jobs.Key, V)) (map[jobs.Key]V, error) {
+func collectByJob[R, V any](rows pgx.Rows, scan pgx.RowToFunc[R], entry func(R) (jobkit.Key, V)) (map[jobkit.Key]V, error) {
 	scanned, err := pgx.CollectRows(rows, scan)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[jobs.Key]V, len(scanned))
+	out := make(map[jobkit.Key]V, len(scanned))
 	for _, r := range scanned {
 		key, v := entry(r)
 		out[key] = v
@@ -203,12 +203,12 @@ func collectByJob[R, V any](rows pgx.Rows, scan pgx.RowToFunc[R], entry func(R) 
 	return out, nil
 }
 
-func groupByJob(rows pgx.Rows) (map[jobs.Key][]jobs.Run, error) {
-	runs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[jobs.Run])
+func groupByJob(rows pgx.Rows) (map[jobkit.Key][]jobkit.Run, error) {
+	runs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[jobkit.Run])
 	if err != nil {
 		return nil, err
 	}
-	out := map[jobs.Key][]jobs.Run{}
+	out := map[jobkit.Key][]jobkit.Run{}
 	for _, run := range runs {
 		out[run.Job] = append(out[run.Job], run)
 	}

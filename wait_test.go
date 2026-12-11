@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 // travelTo moves a synctest bubble's clock, which starts at midnight UTC on 1 January 2000, to at.
@@ -31,22 +31,24 @@ func received[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
-// nopStore satisfies jobs.Store without a database.
+// nopStore satisfies jobkit.Store without a database.
 type nopStore struct{}
 
-func (nopStore) WriteBeat(context.Context, jobs.Beat) error              { return nil }
-func (nopStore) WriteRun(context.Context, jobs.Run, time.Duration) error { return nil }
-func (nopStore) LastRunAt(context.Context, jobs.Key) (time.Time, error)  { return time.Time{}, nil }
-func (nopStore) Settings(context.Context) (jobs.Settings, error) {
-	return jobs.Settings{Paused: map[jobs.Key]bool{}, Schedules: map[jobs.Key]jobs.ScheduleChange{}}, nil
+func (nopStore) WriteBeat(context.Context, jobkit.Beat) error              { return nil }
+func (nopStore) WriteRun(context.Context, jobkit.Run, time.Duration) error { return nil }
+func (nopStore) LastRunAt(context.Context, jobkit.Key) (time.Time, error)  { return time.Time{}, nil }
+func (nopStore) Settings(context.Context) (jobkit.Settings, error) {
+	return jobkit.Settings{Paused: map[jobkit.Key]bool{}, Schedules: map[jobkit.Key]jobkit.ScheduleChange{}}, nil
 }
-func (nopStore) Snapshot(context.Context, int) (jobs.Snapshot, error)          { return jobs.Snapshot{}, nil }
-func (nopStore) SetPause(context.Context, jobs.Key, *jobs.Pause) (bool, error) { return false, nil }
-func (nopStore) SetSchedule(context.Context, jobs.Key, *jobs.Override) (bool, error) {
+func (nopStore) Snapshot(context.Context, int) (jobkit.Snapshot, error) {
+	return jobkit.Snapshot{}, nil
+}
+func (nopStore) SetPause(context.Context, jobkit.Key, *jobkit.Pause) (bool, error) { return false, nil }
+func (nopStore) SetSchedule(context.Context, jobkit.Key, *jobkit.Override) (bool, error) {
 	return false, nil
 }
 
-var _ jobs.Store = nopStore{}
+var _ jobkit.Store = nopStore{}
 
 var (
 	berlinZone = mustLoadLocation("Europe/Berlin")
@@ -63,8 +65,8 @@ func mustLoadLocation(name string) *time.Location {
 
 func berlin(*testing.T) *time.Location { return berlinZone }
 
-func dailyHandle(settings *jobs.SettingsCache) jobs.Handle {
-	return jobs.NewHandle(jobs.Definition{Key: testDaily, Schedule: jobs.Daily{Hour: 4, Zone: berlinZone}, Editable: true}, nil, settings)
+func dailyHandle(settings *jobkit.SettingsCache) jobkit.Handle {
+	return jobkit.NewHandle(jobkit.Definition{Key: testDaily, Schedule: jobkit.Daily{Hour: 4, Zone: berlinZone}, Editable: true}, nil, settings)
 }
 
 func TestWaitForOccurrence_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
@@ -75,7 +77,7 @@ func TestWaitForOccurrence_ReturnsTheOccurrenceNotTheLateWake(t *testing.T) {
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{}, nil)
+			at, _ := jobkit.WaitForOccurrence(t.Context(), job, time.Time{}, nil)
 			fired <- at
 		}()
 		synctest.Wait()
@@ -89,16 +91,16 @@ func TestWaitForOccurrence_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		loc := berlin(t)
 		travelTo(time.Date(2026, 10, 29, 1, 0, 0, 0, loc))
-		settings := jobs.NewSettingsCache(nopStore{}, slog.New(slog.DiscardHandler))
+		settings := jobkit.NewSettingsCache(nopStore{}, slog.New(slog.DiscardHandler))
 		job := dailyHandle(settings)
 
 		fired := make(chan time.Time, 1)
 		go func() {
-			at, _ := jobs.WaitForOccurrence(t.Context(), job, time.Time{}, nil)
+			at, _ := jobkit.WaitForOccurrence(t.Context(), job, time.Time{}, nil)
 			fired <- at
 		}()
 		synctest.Wait()
-		settings.SetSchedule(testDaily, jobs.ScheduleChange{Hour: 1, Minute: 1})
+		settings.SetSchedule(testDaily, jobkit.ScheduleChange{Hour: 1, Minute: 1})
 		time.Sleep(time.Minute)
 
 		require.WithinDuration(t, time.Date(2026, 10, 29, 1, 1, 0, 0, loc), received(t, fired), 0)
@@ -107,11 +109,11 @@ func TestWaitForOccurrence_PicksUpAnOverrideWhileWaiting(t *testing.T) {
 
 func TestWaitForInterval_ReturnsOnceTheIntervalPassed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		job := jobs.NewHandle(jobs.Definition{Key: testInterval, Schedule: jobs.Interval{Every: 20 * time.Second}}, nil, nil)
+		job := jobkit.NewHandle(jobkit.Definition{Key: testInterval, Schedule: jobkit.Interval{Every: 20 * time.Second}}, nil, nil)
 		since := time.Now()
 
 		done := make(chan bool, 1)
-		go func() { done <- jobs.WaitForInterval(t.Context(), job, since) }()
+		go func() { done <- jobkit.WaitForInterval(t.Context(), job, since) }()
 		synctest.Wait()
 		require.Empty(t, done)
 		time.Sleep(20 * time.Second)

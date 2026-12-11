@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -10,17 +10,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 // startCatchUpJob starts key at `at` with lastRun on record and returns the occurrences it fires
 // for.
-func startCatchUpJob(t *testing.T, key jobs.Key, at, lastRun time.Time, lastRunErr error) (h *harness, fired <-chan time.Time) {
+func startCatchUpJob(t *testing.T, key jobkit.Key, at, lastRun time.Time, lastRunErr error) (h *harness, fired <-chan time.Time) {
 	t.Helper()
 	h = newHarness(t, at)
 	h.store.lastRun, h.store.lastRunErr = lastRun, lastRunErr
 	occurrences := make(chan time.Time, 4)
-	h.sched.Register(jobs.Job{Key: key, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+	h.sched.Register(jobkit.Job{Key: key, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 		occurrences <- cycle.At
 		return nil
 	}}})
@@ -60,7 +60,7 @@ func TestCatchUp_ATimeMovedLaterAfterTheCatchUpDoesNotRunTheDayAgain(t *testing.
 		h, fired := startCatchUpJob(t, schedCatch, time.Date(2026, 10, 29, 4, 0, 20, 0, loc), yesterday, nil)
 		received(t, fired)
 
-		_, err := h.sched.SetSchedule(t.Context(), schedCatch, jobs.ScheduleChange{Hour: 5}, "admin")
+		_, err := h.sched.SetSchedule(t.Context(), schedCatch, jobkit.ScheduleChange{Hour: 5}, "admin")
 		require.NoError(t, err)
 		time.Sleep(2 * time.Hour)
 		synctest.Wait()
@@ -129,7 +129,7 @@ func TestCatchUp_APausedJobSkipsTheMissedOccurrence(t *testing.T) {
 		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
 		h.store.pause(schedCatch)
 		fired := make(chan time.Time, 1)
-		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: schedCatch, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			fired <- cycle.At
 			return nil
 		}}})
@@ -149,10 +149,10 @@ func TestCatchUp_ALaterLeadershipTermFindsTheCaughtUpRun(t *testing.T) {
 		for i := range defs {
 			defs[i].LeaderElected = true
 		}
-		h.reg = jobs.NewRegistry(defs)
-		h.sched = jobs.NewScheduler(h.reg, h.store, termLeaders{terms: 2}, slog.New(slog.DiscardHandler))
+		h.reg = jobkit.NewRegistry(defs)
+		h.sched = jobkit.NewScheduler(h.reg, h.store, termLeaders{terms: 2}, slog.New(slog.DiscardHandler))
 		fired := make(chan time.Time, 4)
-		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: schedCatch, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			fired <- cycle.At
 			return nil
 		}}})
@@ -167,11 +167,11 @@ func TestCatchUp_ALaterLeadershipTermFindsTheCaughtUpRun(t *testing.T) {
 
 func TestHealthOf_AnInterruptedCalendarRunIsFailing(t *testing.T) {
 	def := runDef()
-	def.Schedule = jobs.Daily{Hour: 4}
-	status := &jobs.Status{LastBeatAt: *ago(time.Minute), LastOKAt: ago(time.Minute)}
-	interrupted := &jobs.Run{Status: jobs.RunInterrupted, StartedAt: *ago(2 * time.Hour), FinishedAt: *ago(2 * time.Hour)}
+	def.Schedule = jobkit.Daily{Hour: 4}
+	status := &jobkit.Status{LastBeatAt: *ago(time.Minute), LastOKAt: ago(time.Minute)}
+	interrupted := &jobkit.Run{Status: jobkit.RunInterrupted, StartedAt: *ago(2 * time.Hour), FinishedAt: *ago(2 * time.Hour)}
 
-	require.Equal(t, jobs.HealthFailing, jobs.HealthOf(def, true, status, interrupted, healthNow),
+	require.Equal(t, jobkit.HealthFailing, jobkit.HealthOf(def, true, status, interrupted, healthNow),
 		"the day's work waits for tomorrow's occurrence")
 }
 
@@ -182,7 +182,7 @@ func TestCatchUp_AResumeWithinTheWindowRunsTheOccurrenceSkippedWhilePaused(t *te
 		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
 		h.store.pause(schedCatch)
 		fired := make(chan time.Time, 2)
-		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: schedCatch, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			fired <- cycle.At
 			return nil
 		}}})
@@ -208,7 +208,7 @@ func TestCatchUp_AResumeAfterTheWindowWaitsForTheNextOccurrence(t *testing.T) {
 		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
 		h.store.pause(schedCatch)
 		fired := make(chan time.Time, 2)
-		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: schedCatch, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			fired <- cycle.At
 			return nil
 		}}})
@@ -232,7 +232,7 @@ func TestCatchUp_AJobPausedAtStartRunsTheMissedOccurrenceOnResume(t *testing.T) 
 		h.store.lastRun = time.Date(2026, 10, 28, 4, 0, 1, 0, loc)
 		h.store.pause(schedCatch)
 		fired := make(chan time.Time, 2)
-		h.sched.Register(jobs.Job{Key: schedCatch, Runner: jobs.Periodic{Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: schedCatch, Runner: jobkit.Periodic{Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			fired <- cycle.At
 			return nil
 		}}})

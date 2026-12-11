@@ -1,4 +1,4 @@
-// Package leadertest is the behaviour every jobs.LeaderProvider for a fleet must share, so a
+// Package leadertest is the behaviour every jobkit.LeaderProvider for a fleet must share, so a
 // provider on another database or coordinator is checked against the contract the scheduler needs.
 package leadertest
 
@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 // FailoverWithin is how soon after a leader stops the provider under test must hand over; the
@@ -21,7 +21,7 @@ const FailoverWithin = 3 * time.Second
 
 // NewProvider returns a provider that competes with every other one the same test gets from it,
 // as replicas of one fleet do.
-type NewProvider func(t *testing.T) jobs.LeaderProvider
+type NewProvider func(t *testing.T) jobkit.LeaderProvider
 
 func Run(t *testing.T, newProvider NewProvider) {
 	t.Helper()
@@ -37,8 +37,8 @@ func Run(t *testing.T, newProvider NewProvider) {
 }
 
 // keyOf keeps the subtests of one run, and runs against one shared backend, apart.
-func keyOf(t *testing.T, suffix string) jobs.Key {
-	return jobs.Key(strings.NewReplacer("/", "-", " ", "_").Replace(t.Name()) + suffix)
+func keyOf(t *testing.T, suffix string) jobkit.Key {
+	return jobkit.Key(strings.NewReplacer("/", "-", " ", "_").Replace(t.Name()) + suffix)
 }
 
 type leaders struct {
@@ -58,7 +58,7 @@ func (l *leaders) lead(id int32) func(context.Context) {
 	}
 }
 
-func runInBackground(ctx context.Context, wg *sync.WaitGroup, p jobs.LeaderProvider, key jobs.Key, fn func(context.Context)) {
+func runInBackground(ctx context.Context, wg *sync.WaitGroup, p jobkit.LeaderProvider, key jobkit.Key, fn func(context.Context)) {
 	wg.Go(func() { p.Run(ctx, key, fn) })
 }
 

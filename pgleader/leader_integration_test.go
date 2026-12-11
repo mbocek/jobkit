@@ -15,11 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/internal/pgtest"
-	"github.com/edumeal/edumeal-api/pkg/jobs/leadertest"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgleader"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/internal/pgtest"
+	"github.com/mbocek/jobkit/leadertest"
+	"github.com/mbocek/jobkit/pgleader"
+	"github.com/mbocek/jobkit/pgstore"
 )
 
 var pool *pgxpool.Pool
@@ -81,7 +81,7 @@ func leaseHolder(t *testing.T, name string) (uuid.UUID, bool) {
 }
 
 func TestProviderContract(t *testing.T) {
-	leadertest.Run(t, func(*testing.T) jobs.LeaderProvider {
+	leadertest.Run(t, func(*testing.T) jobkit.LeaderProvider {
 		return pgleader.NewWithOptions(pgleader.Config{Pool: pool, Log: slog.New(slog.DiscardHandler)},
 			pgleader.WithRetry(150*time.Millisecond),
 			pgleader.WithRenewInterval(150*time.Millisecond),

@@ -1,6 +1,6 @@
 // Package pgleader elects a single runner for background jobs that must run on exactly one node. The
 // leader holds a lease in the leader_leases table and renews it through a dedicated leader pool, so
-// it keeps no connection between renewals: edumeal-docs/docs/300-code-notes-api.md#leader-election
+// it keeps no connection between renewals.
 package pgleader
 
 import (

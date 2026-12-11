@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"go/ast"

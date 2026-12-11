@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -10,22 +10,22 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/memstore"
 )
 
 const (
-	recCleanup jobs.Key = "rec_cleanup"
-	recDigest  jobs.Key = "rec_digest"
-	recPoller  jobs.Key = "rec_poller"
+	recCleanup jobkit.Key = "rec_cleanup"
+	recDigest  jobkit.Key = "rec_digest"
+	recPoller  jobkit.Key = "rec_poller"
 )
 
-func newMemRecorder() (*jobs.Recorder, *memstore.Store) {
+func newMemRecorder() (*jobkit.Recorder, *memstore.Store) {
 	store := memstore.New()
-	return jobs.NewRecorder(store, "api-test", slog.New(slog.DiscardHandler)), store
+	return jobkit.NewRecorder(store, "api-test", slog.New(slog.DiscardHandler)), store
 }
 
-func memOverview(t *testing.T, store jobs.Store) jobs.Snapshot {
+func memOverview(t *testing.T, store jobkit.Store) jobkit.Snapshot {
 	t.Helper()
 	ov, err := store.Snapshot(context.Background(), 10)
 	require.NoError(t, err)
@@ -37,11 +37,11 @@ type failingStore struct{ nopStore }
 
 var errStoreDown = errors.New("store down")
 
-func (failingStore) LastRunAt(context.Context, jobs.Key) (time.Time, error) {
+func (failingStore) LastRunAt(context.Context, jobkit.Key) (time.Time, error) {
 	return time.Time{}, errStoreDown
 }
-func (failingStore) Settings(context.Context) (jobs.Settings, error) {
-	return jobs.Settings{}, errStoreDown
+func (failingStore) Settings(context.Context) (jobkit.Settings, error) {
+	return jobkit.Settings{}, errStoreDown
 }
 
 func TestRecordRunItems_WritesRunAndStatus(t *testing.T) {
@@ -55,7 +55,7 @@ func TestRecordRunItems_WritesRunAndStatus(t *testing.T) {
 		ov := memOverview(t, store)
 		runs := ov.Runs[recCleanup]
 		require.Len(t, runs, 1)
-		require.Equal(t, jobs.RunOK, runs[0].Status)
+		require.Equal(t, jobkit.RunOK, runs[0].Status)
 		require.NotNil(t, runs[0].Items)
 		require.Equal(t, 42, *runs[0].Items)
 		require.Equal(t, "api-test", runs[0].Host)
@@ -80,7 +80,7 @@ func TestRecordRun_FailureKeepsErrorAndNoItems(t *testing.T) {
 		ov := memOverview(t, store)
 		runs := ov.Runs[recDigest]
 		require.Len(t, runs, 1)
-		require.Equal(t, jobs.RunFailed, runs[0].Status)
+		require.Equal(t, jobkit.RunFailed, runs[0].Status)
 		require.Nil(t, runs[0].Items)
 		require.Contains(t, runs[0].Error, "feed 503")
 
@@ -101,7 +101,7 @@ func TestRecordRun_CancelledContextIsInterruptedAndStillWritten(t *testing.T) {
 
 		runs := memOverview(t, store).Runs[recDigest]
 		require.Len(t, runs, 1)
-		require.Equal(t, jobs.RunInterrupted, runs[0].Status)
+		require.Equal(t, jobkit.RunInterrupted, runs[0].Status)
 	})
 }
 
@@ -115,8 +115,8 @@ func TestRecordRun_KeepsNinetyDaysOfRuns(t *testing.T) {
 			age  time.Duration
 		}{{"old", 91 * 24 * time.Hour}, {"kept", 89 * 24 * time.Hour}} {
 			at := time.Now().Add(-seed.age)
-			require.NoError(t, store.WriteRun(ctx, jobs.Run{
-				Job: recCleanup, StartedAt: at, FinishedAt: at, Status: jobs.RunOK, Host: seed.host,
+			require.NoError(t, store.WriteRun(ctx, jobkit.Run{
+				Job: recCleanup, StartedAt: at, FinishedAt: at, Status: jobkit.RunOK, Host: seed.host,
 			}, 1000*24*time.Hour))
 		}
 
@@ -190,7 +190,7 @@ type retentionStore struct {
 	retentions chan time.Duration
 }
 
-func (s retentionStore) WriteRun(_ context.Context, _ jobs.Run, retention time.Duration) error {
+func (s retentionStore) WriteRun(_ context.Context, _ jobkit.Run, retention time.Duration) error {
 	s.retentions <- retention
 	return nil
 }
@@ -205,8 +205,8 @@ func TestScheduler_DropsRunsOlderThanTheConfiguredRetention(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := retentionStore{retentions: make(chan time.Duration, 1)}
-				sched := jobs.New(jobs.Config{Catalog: schedulerDefinitions(), Store: store, RunRetention: tc.configured})
-				sched.Register(jobs.Job{Key: schedRun, Runner: jobs.Periodic{RunAtStart: true, Do: func(context.Context, jobs.Cycle) error {
+				sched := jobkit.New(jobkit.Config{Catalog: schedulerDefinitions(), Store: store, RunRetention: tc.configured})
+				sched.Register(jobkit.Job{Key: schedRun, Runner: jobkit.Periodic{RunAtStart: true, Do: func(context.Context, jobkit.Cycle) error {
 					return nil
 				}}})
 				ctx, cancel := context.WithCancel(t.Context())
@@ -224,10 +224,10 @@ func TestScheduler_DropsRunsOlderThanTheConfiguredRetention(t *testing.T) {
 // cancelAwareStore refuses a write on an ended context, as a database driver does.
 type cancelAwareStore struct {
 	nopStore
-	runs chan jobs.Run
+	runs chan jobkit.Run
 }
 
-func (s cancelAwareStore) WriteRun(ctx context.Context, run jobs.Run, _ time.Duration) error {
+func (s cancelAwareStore) WriteRun(ctx context.Context, run jobkit.Run, _ time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -237,14 +237,14 @@ func (s cancelAwareStore) WriteRun(ctx context.Context, run jobs.Run, _ time.Dur
 
 func TestRecorder_WritesARunCutShortByTheEndOfItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := cancelAwareStore{runs: make(chan jobs.Run, 1)}
-		rec := jobs.NewRecorder(store, "host-1", slog.New(slog.DiscardHandler))
+		store := cancelAwareStore{runs: make(chan jobkit.Run, 1)}
+		rec := jobkit.NewRecorder(store, "host-1", slog.New(slog.DiscardHandler))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		rec.RecordRun(ctx, "statements", time.Now(), context.Canceled)
 
-		require.Equal(t, jobs.RunInterrupted, received(t, store.runs).Status,
+		require.Equal(t, jobkit.RunInterrupted, received(t, store.runs).Status,
 			"the work happened; a shutdown must not erase its record")
 	})
 }

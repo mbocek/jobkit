@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/pgstore"
 )
 
 func truncateSchedules(t *testing.T) {
@@ -24,9 +24,9 @@ func TestSetSchedule_StoresTheChangeAsJSONAnyReleaseCanRead(t *testing.T) {
 	ctx := context.Background()
 	store := pgstore.New(pool, "")
 
-	_, err := store.SetSchedule(ctx, keyNotificationScheduler, &jobs.Override{Change: jobs.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, ChangedBy: "admin@example.com"})
+	_, err := store.SetSchedule(ctx, keyNotificationScheduler, &jobkit.Override{Change: jobkit.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, ChangedBy: "admin@example.com"})
 	require.NoError(t, err)
-	_, err = store.SetSchedule(ctx, keyGeocoder, &jobs.Override{Change: jobs.ScheduleChange{Every: 90 * time.Second}})
+	_, err = store.SetSchedule(ctx, keyGeocoder, &jobkit.Override{Change: jobkit.ScheduleChange{Every: 90 * time.Second}})
 	require.NoError(t, err)
 
 	var monthly, interval string
@@ -37,10 +37,10 @@ func TestSetSchedule_StoresTheChangeAsJSONAnyReleaseCanRead(t *testing.T) {
 
 	snap, err := store.Snapshot(ctx, 10)
 	require.NoError(t, err)
-	require.Equal(t, jobs.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, snap.Overrides[keyNotificationScheduler].Change)
+	require.Equal(t, jobkit.ScheduleChange{Day: 5, Hour: 2, Minute: 30}, snap.Overrides[keyNotificationScheduler].Change)
 	require.Equal(t, "admin@example.com", snap.Overrides[keyNotificationScheduler].ChangedBy)
 	require.WithinDuration(t, databaseNow(t), snap.Overrides[keyNotificationScheduler].ChangedAt, 5*time.Second)
-	require.Equal(t, jobs.ScheduleChange{Every: 90 * time.Second}, snap.Overrides[keyGeocoder].Change)
+	require.Equal(t, jobkit.ScheduleChange{Every: 90 * time.Second}, snap.Overrides[keyGeocoder].Change)
 }
 
 // A row migration 227 backfilled from the typed columns carries the keys the backfill writes, zero
@@ -54,5 +54,5 @@ func TestSetSchedule_ReadsABackfilledRow(t *testing.T) {
 	settings, err := pgstore.New(pool, "").Settings(ctx)
 
 	require.NoError(t, err)
-	require.Equal(t, jobs.ScheduleChange{Minute: 15}, settings.Schedules[keyEmailAuditCleanup])
+	require.Equal(t, jobkit.ScheduleChange{Minute: 15}, settings.Schedules[keyEmailAuditCleanup])
 }

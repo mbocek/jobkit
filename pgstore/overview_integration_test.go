@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/internal/pgtest"
-	"github.com/edumeal/edumeal-api/pkg/jobs/pgstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/internal/pgtest"
+	"github.com/mbocek/jobkit/pgstore"
 )
 
 var pool *pgxpool.Pool
@@ -46,7 +46,7 @@ func databaseNow(t *testing.T) time.Time {
 	return now
 }
 
-func overview(t *testing.T) jobs.Snapshot {
+func overview(t *testing.T) jobkit.Snapshot {
 	t.Helper()
 	ov, err := pgstore.New(pool, "").Snapshot(context.Background(), 10)
 	require.NoError(t, err)
@@ -84,9 +84,9 @@ func TestWrite_ErrorTextKeepsWhatATextColumnCanHold(t *testing.T) {
 	store := pgstore.New(pool, "")
 	garbled := "smtp\x00 said \xff no"
 
-	require.NoError(t, store.WriteBeat(ctx, jobs.Beat{Job: keyGeocoder, At: time.Now(), Host: "h", Failed: true, Error: garbled}))
-	require.NoError(t, store.WriteRun(ctx, jobs.Run{Job: keyEmailAuditCleanup, StartedAt: time.Now(), FinishedAt: time.Now(),
-		Status: jobs.RunFailed, Error: garbled, Host: "h"}, time.Hour))
+	require.NoError(t, store.WriteBeat(ctx, jobkit.Beat{Job: keyGeocoder, At: time.Now(), Host: "h", Failed: true, Error: garbled}))
+	require.NoError(t, store.WriteRun(ctx, jobkit.Run{Job: keyEmailAuditCleanup, StartedAt: time.Now(), FinishedAt: time.Now(),
+		Status: jobkit.RunFailed, Error: garbled, Host: "h"}, time.Hour))
 
 	ov := overview(t)
 	require.Equal(t, "smtp said � no", ov.Statuses[keyGeocoder].LastError)

@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -12,20 +12,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
+	"github.com/mbocek/jobkit"
 )
 
 const (
-	pollShift  jobs.Key = "poll_working_days"
-	pollTenant jobs.Key = "poll_per_tenant"
-	pollDaily  jobs.Key = "poll_daily"
+	pollShift  jobkit.Key = "poll_working_days"
+	pollTenant jobkit.Key = "poll_per_tenant"
+	pollDaily  jobkit.Key = "poll_daily"
 )
 
-func pollDefinitions() []jobs.Definition {
-	return []jobs.Definition{
-		{Key: pollShift, Kind: jobs.KindRun, LeaderElected: true, Schedule: selfPaced{Hour: 15}, MaxSilence: 5 * time.Minute},
-		{Key: pollTenant, Kind: jobs.KindPoller, LeaderElected: true, Schedule: selfPaced{}, MaxSilence: 35 * time.Minute},
-		{Key: pollDaily, Kind: jobs.KindRun, Schedule: jobs.Daily{Hour: 3, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
+func pollDefinitions() []jobkit.Definition {
+	return []jobkit.Definition{
+		{Key: pollShift, Kind: jobkit.KindRun, LeaderElected: true, Schedule: selfPaced{Hour: 15}, MaxSilence: 5 * time.Minute},
+		{Key: pollTenant, Kind: jobkit.KindPoller, LeaderElected: true, Schedule: selfPaced{}, MaxSilence: 35 * time.Minute},
+		{Key: pollDaily, Kind: jobkit.KindRun, Schedule: jobkit.Daily{Hour: 3, Zone: berlinZone}, MaxSilence: 26 * time.Hour},
 	}
 }
 
@@ -35,7 +35,7 @@ type termLeaders struct {
 	terms int
 }
 
-func (p termLeaders) Run(ctx context.Context, _ jobs.Key, fn func(context.Context)) {
+func (p termLeaders) Run(ctx context.Context, _ jobkit.Key, fn func(context.Context)) {
 	for range p.terms {
 		termCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
@@ -51,18 +51,18 @@ func (p termLeaders) Run(ctx context.Context, _ jobs.Key, fn func(context.Contex
 
 type pollHarness struct {
 	store  *recordingStore
-	reg    *jobs.Registry
-	sched  *jobs.Scheduler
+	reg    *jobkit.Registry
+	sched  *jobkit.Scheduler
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-func newPollHarness(t *testing.T, leaders jobs.LeaderProvider) *pollHarness {
+func newPollHarness(t *testing.T, leaders jobkit.LeaderProvider) *pollHarness {
 	t.Helper()
 	travelTo(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
 	h := &pollHarness{store: &recordingStore{}}
-	h.reg = jobs.NewRegistry(pollDefinitions())
-	h.sched = jobs.NewScheduler(h.reg, h.store, leaders, slog.New(slog.DiscardHandler))
+	h.reg = jobkit.NewRegistry(pollDefinitions())
+	h.sched = jobkit.NewScheduler(h.reg, h.store, leaders, slog.New(slog.DiscardHandler))
 	return h
 }
 
@@ -74,7 +74,7 @@ func (h *pollHarness) start(t *testing.T) {
 	t.Cleanup(func() { h.cancel(); h.wg.Wait() })
 }
 
-func (h *pollHarness) registered(t *testing.T, key jobs.Key) jobs.RegisteredJob {
+func (h *pollHarness) registered(t *testing.T, key jobkit.Key) jobkit.RegisteredJob {
 	t.Helper()
 	for _, j := range h.reg.Jobs() {
 		if j.Definition.Key == key {
@@ -82,17 +82,17 @@ func (h *pollHarness) registered(t *testing.T, key jobs.Key) jobs.RegisteredJob 
 		}
 	}
 	t.Fatalf("%s is not in the registry", key)
-	return jobs.RegisteredJob{}
+	return jobkit.RegisteredJob{}
 }
 
 func TestScheduler_SelfPacedJobWithPollRunsEveryPollAndKeepsItsSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newPollHarness(t, jobs.SingleLeader{})
+		h := newPollHarness(t, jobkit.SingleLeader{})
 		var cycles atomic.Int32
-		h.sched.Register(jobs.Job{Key: pollShift, Runner: jobs.Polled{Every: time.Minute, Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: pollShift, Runner: jobkit.Polled{Every: time.Minute, Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			require.True(t, cycle.At.IsZero(), "a polled job has no occurrence")
 			cycles.Add(1)
-			return jobs.ErrNothingDue
+			return jobkit.ErrNothingDue
 		}}})
 
 		j := h.registered(t, pollShift)
@@ -113,9 +113,9 @@ func TestScheduler_SelfPacedJobWithPollRunsEveryPollAndKeepsItsSchedule(t *testi
 
 func TestScheduler_SelfPacedPollerIsAccepted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newPollHarness(t, jobs.SingleLeader{})
+		h := newPollHarness(t, jobkit.SingleLeader{})
 		require.NotPanics(t, func() {
-			h.sched.Register(jobs.Job{Key: pollTenant, Runner: jobs.Polled{Every: 5 * time.Second, Do: func(context.Context, jobs.Cycle) error {
+			h.sched.Register(jobkit.Job{Key: pollTenant, Runner: jobkit.Polled{Every: 5 * time.Second, Do: func(context.Context, jobkit.Cycle) error {
 				return nil
 			}}})
 		})
@@ -125,11 +125,13 @@ func TestScheduler_SelfPacedPollerIsAccepted(t *testing.T) {
 
 func TestScheduler_SelfPacedJobsStillNeedAPoll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newPollHarness(t, jobs.SingleLeader{})
-		noop := func(context.Context, jobs.Cycle) error { return nil }
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollShift, Runner: jobs.Periodic{Do: noop}}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollTenant, Runner: jobs.Periodic{Do: noop}}) })
-		require.Panics(t, func() { h.sched.Register(jobs.Job{Key: pollDaily, Runner: jobs.Polled{Every: time.Minute, Do: noop}}) },
+		h := newPollHarness(t, jobkit.SingleLeader{})
+		noop := func(context.Context, jobkit.Cycle) error { return nil }
+		require.Panics(t, func() { h.sched.Register(jobkit.Job{Key: pollShift, Runner: jobkit.Periodic{Do: noop}}) })
+		require.Panics(t, func() { h.sched.Register(jobkit.Job{Key: pollTenant, Runner: jobkit.Periodic{Do: noop}}) })
+		require.Panics(t, func() {
+			h.sched.Register(jobkit.Job{Key: pollDaily, Runner: jobkit.Polled{Every: time.Minute, Do: noop}})
+		},
 			"a calendar job fires at its occurrence, not on a poll")
 	})
 }
@@ -138,7 +140,7 @@ func TestScheduler_EveryLeadershipTermHasAFirstCycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newPollHarness(t, termLeaders{terms: 3})
 		var firsts atomic.Int32
-		h.sched.Register(jobs.Job{Key: pollTenant, Runner: jobs.Polled{Every: 5 * time.Second, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) error {
+		h.sched.Register(jobkit.Job{Key: pollTenant, Runner: jobkit.Polled{Every: 5 * time.Second, RunAtStart: true, Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			if cycle.First {
 				firsts.Add(1)
 			}

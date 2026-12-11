@@ -1,4 +1,4 @@
-package jobs_test
+package jobkit_test
 
 import (
 	"context"
@@ -12,20 +12,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/edumeal/edumeal-api/pkg/jobs"
-	"github.com/edumeal/edumeal-api/pkg/jobs/memstore"
+	"github.com/mbocek/jobkit"
+	"github.com/mbocek/jobkit/memstore"
 )
 
 type adminHarness struct {
-	sched    *jobs.Scheduler
-	rec      *jobs.Recorder
-	settings *jobs.SettingsCache
+	sched    *jobkit.Scheduler
+	rec      *jobkit.Recorder
+	settings *jobkit.SettingsCache
 }
 
 func newAdminHarness(t *testing.T) *adminHarness {
 	t.Helper()
 	travelTo(time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC))
-	sched := jobs.New(jobs.Config{
+	sched := jobkit.New(jobkit.Config{
 		Catalog: testDefinitions(),
 		Store:   memstore.New(),
 		Host:    "test",
@@ -34,11 +34,11 @@ func newAdminHarness(t *testing.T) *adminHarness {
 	return &adminHarness{sched: sched, rec: sched.Recorder(), settings: sched.Settings()}
 }
 
-func (h *adminHarness) register(key jobs.Key) {
-	h.sched.Register(jobs.Job{Key: key, Runner: jobs.RunnerFunc(func(context.Context, jobs.Handle) {})})
+func (h *adminHarness) register(key jobkit.Key) {
+	h.sched.Register(jobkit.Job{Key: key, Runner: jobkit.RunnerFunc(func(context.Context, jobkit.Handle) {})})
 }
 
-func (h *adminHarness) view(t *testing.T, key jobs.Key) jobs.JobView {
+func (h *adminHarness) view(t *testing.T, key jobkit.Key) jobkit.JobView {
 	t.Helper()
 	views, err := h.sched.Overview(t.Context(), 10)
 	require.NoError(t, err)
@@ -48,23 +48,23 @@ func (h *adminHarness) view(t *testing.T, key jobs.Key) jobs.JobView {
 		}
 	}
 	t.Fatalf("%s is not in the overview", key)
-	return jobs.JobView{}
+	return jobkit.JobView{}
 }
 
 func TestScheduler_RefusesAJobOutsideTheCatalog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		ctx := t.Context()
-		unknown := jobs.Key("nope")
+		unknown := jobkit.Key("nope")
 
 		_, err := h.sched.Pause(ctx, unknown, "maintenance", "")
-		require.ErrorIs(t, err, jobs.ErrUnknownJob)
+		require.ErrorIs(t, err, jobkit.ErrUnknownJob)
 		_, err = h.sched.Resume(ctx, unknown)
-		require.ErrorIs(t, err, jobs.ErrUnknownJob)
-		_, err = h.sched.SetSchedule(ctx, unknown, jobs.ScheduleChange{Every: time.Minute}, "")
-		require.ErrorIs(t, err, jobs.ErrUnknownJob)
+		require.ErrorIs(t, err, jobkit.ErrUnknownJob)
+		_, err = h.sched.SetSchedule(ctx, unknown, jobkit.ScheduleChange{Every: time.Minute}, "")
+		require.ErrorIs(t, err, jobkit.ErrUnknownJob)
 		_, err = h.sched.ResetSchedule(ctx, unknown)
-		require.ErrorIs(t, err, jobs.ErrUnknownJob)
+		require.ErrorIs(t, err, jobkit.ErrUnknownJob)
 	})
 }
 
@@ -89,10 +89,10 @@ func TestScheduler_PauseRefusesAnUnusableReasonAndChangesNothing(t *testing.T) {
 		reason string
 		want   error
 	}{
-		"blank":             {"   ", jobs.ErrReasonRequired},
-		"too long":          {strings.Repeat("č", jobs.MaxPauseReasonLen+1), jobs.ErrReasonTooLong},
-		"control character": {"bad\x00reason", jobs.ErrReasonInvalid},
-		"invalid UTF-8":     {"bad\xffreason", jobs.ErrReasonInvalid},
+		"blank":             {"   ", jobkit.ErrReasonRequired},
+		"too long":          {strings.Repeat("č", jobkit.MaxPauseReasonLen+1), jobkit.ErrReasonTooLong},
+		"control character": {"bad\x00reason", jobkit.ErrReasonInvalid},
+		"invalid UTF-8":     {"bad\xffreason", jobkit.ErrReasonInvalid},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -120,10 +120,10 @@ func TestScheduler_RefusesAnUnprintableActorAndChangesNothing(t *testing.T) {
 				h := newAdminHarness(t)
 
 				_, pauseErr := h.sched.Pause(t.Context(), testInterval, "maintenance", by)
-				_, scheduleErr := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, by)
+				_, scheduleErr := h.sched.SetSchedule(t.Context(), testInterval, jobkit.ScheduleChange{Every: 10 * time.Minute}, by)
 
-				require.ErrorIs(t, pauseErr, jobs.ErrActorInvalid)
-				require.ErrorIs(t, scheduleErr, jobs.ErrActorInvalid)
+				require.ErrorIs(t, pauseErr, jobkit.ErrActorInvalid)
+				require.ErrorIs(t, scheduleErr, jobkit.ErrActorInvalid)
 				view := h.view(t, testInterval)
 				require.Nil(t, view.Pause)
 				require.False(t, view.ScheduleOverridden)
@@ -154,15 +154,15 @@ func TestScheduler_SetScheduleStoresTheValidatedOverrideAndAppliesIt(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 
-		stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobs.ScheduleChange{Hour: 5, Minute: 15}, "")
+		stored, err := h.sched.SetSchedule(t.Context(), testDaily, jobkit.ScheduleChange{Hour: 5, Minute: 15}, "")
 
 		require.NoError(t, err)
-		require.Equal(t, jobs.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, stored, "the zone stays the job's own")
+		require.Equal(t, jobkit.Daily{Hour: 5, Minute: 15, Zone: berlinZone}, stored, "the zone stays the job's own")
 		require.Equal(t, stored, h.settings.ScheduleFor(testDefinition(testDaily)))
 		view := h.view(t, testDaily)
 		require.True(t, view.ScheduleOverridden)
 		require.Equal(t, stored, view.Schedule)
-		require.Equal(t, jobs.Daily{Hour: 4, Zone: berlinZone}, view.Definition.Schedule, "the default stays readable")
+		require.Equal(t, jobkit.Daily{Hour: 4, Zone: berlinZone}, view.Definition.Schedule, "the default stays readable")
 	})
 }
 
@@ -170,9 +170,9 @@ func TestScheduler_SetScheduleOutOfRangeChangesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 2 * time.Hour}, "")
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobkit.ScheduleChange{Every: 2 * time.Hour}, "")
 
-		require.ErrorIs(t, err, jobs.ErrScheduleInvalid)
+		require.ErrorIs(t, err, jobkit.ErrScheduleInvalid)
 		require.False(t, h.view(t, testInterval).ScheduleOverridden)
 	})
 }
@@ -181,7 +181,7 @@ func TestScheduler_ResetScheduleReturnsTheJobToItsDefault(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		ctx := t.Context()
-		_, err := h.sched.SetSchedule(ctx, testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
+		_, err := h.sched.SetSchedule(ctx, testInterval, jobkit.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 
 		removed, err := h.sched.ResetSchedule(ctx, testInterval)
@@ -204,9 +204,9 @@ func TestScheduler_OverviewListsTheCatalogInOrderStartedOrNot(t *testing.T) {
 		require.Len(t, views, 2)
 		require.Equal(t, testDaily, views[0].Definition.Key)
 		require.False(t, views[0].Started)
-		require.Equal(t, jobs.HealthNotStarted, views[0].Health)
+		require.Equal(t, jobkit.HealthNotStarted, views[0].Health)
 		require.Equal(t, testInterval, views[1].Definition.Key)
-		require.Equal(t, jobs.HealthNever, views[1].Health)
+		require.Equal(t, jobkit.HealthNever, views[1].Health)
 	})
 }
 
@@ -214,7 +214,7 @@ func TestScheduler_OverviewOverrideStretchesTheSilenceBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
 		h.register(testInterval)
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobkit.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 		h.rec.Beat(t.Context(), testInterval, nil)
 
@@ -222,15 +222,15 @@ func TestScheduler_OverviewOverrideStretchesTheSilenceBudget(t *testing.T) {
 		view := h.view(t, testInterval)
 
 		require.Equal(t, 50*time.Minute, view.MaxSilence, "10x the interval, 10x the 5 min budget")
-		require.Equal(t, jobs.HealthOK, view.Health, "silent for 20 min is within the stretched budget")
+		require.Equal(t, jobkit.HealthOK, view.Health, "silent for 20 min is within the stretched budget")
 	})
 }
 
 func TestScheduler_OverviewKeepsThePolledJobsBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
-		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Polled{Every: time.Minute, Do: func(context.Context, jobs.Cycle) error { return nil }}})
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
+		h.sched.Register(jobkit.Job{Key: testInterval, Runner: jobkit.Polled{Every: time.Minute, Do: func(context.Context, jobkit.Cycle) error { return nil }}})
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobkit.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
 
 		require.Equal(t, 5*time.Minute, h.view(t, testInterval).MaxSilence,
@@ -248,7 +248,7 @@ func TestScheduler_OverviewPausedOverridesStale(t *testing.T) {
 
 		time.Sleep(time.Hour)
 
-		require.Equal(t, jobs.HealthPaused, h.view(t, testInterval).Health, "a paused job is silent on purpose")
+		require.Equal(t, jobkit.HealthPaused, h.view(t, testInterval).Health, "a paused job is silent on purpose")
 	})
 }
 
@@ -261,7 +261,7 @@ func TestScheduler_OverviewNotStartedWinsOverPaused(t *testing.T) {
 		view := h.view(t, testInterval)
 
 		require.NotNil(t, view.Pause)
-		require.Equal(t, jobs.HealthNotStarted, view.Health, "this replica does not run the job at all")
+		require.Equal(t, jobkit.HealthNotStarted, view.Health, "this replica does not run the job at all")
 	})
 }
 
@@ -275,18 +275,18 @@ func TestScheduler_OverviewCarriesStatusRunsAndHealthOfAFailedRun(t *testing.T) 
 
 		require.NotNil(t, view.Status)
 		require.Len(t, view.Runs, 1)
-		require.Equal(t, jobs.RunFailed, view.Runs[0].Status)
-		require.Equal(t, jobs.HealthFailing, view.Health)
+		require.Equal(t, jobkit.RunFailed, view.Runs[0].Status)
+		require.Equal(t, jobkit.HealthFailing, view.Health)
 	})
 }
 
 func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newAdminHarness(t)
-		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobs.ScheduleChange{Every: 10 * time.Minute}, "")
+		_, err := h.sched.SetSchedule(t.Context(), testInterval, jobkit.ScheduleChange{Every: 10 * time.Minute}, "")
 		require.NoError(t, err)
-		got := make(chan jobs.Schedule, 1)
-		h.sched.Register(jobs.Job{Key: testInterval, Runner: jobs.Polled{Every: time.Minute, RunAtStart: true, Do: func(_ context.Context, cycle jobs.Cycle) error {
+		got := make(chan jobkit.Schedule, 1)
+		h.sched.Register(jobkit.Job{Key: testInterval, Runner: jobkit.Polled{Every: time.Minute, RunAtStart: true, Do: func(_ context.Context, cycle jobkit.Cycle) error {
 			select {
 			case got <- cycle.Schedule:
 			default:
@@ -299,6 +299,6 @@ func TestScheduler_RunReceivesTheScheduleInForce(t *testing.T) {
 		wg.Go(func() { h.sched.Run(ctx) })
 		t.Cleanup(func() { cancel(); wg.Wait() })
 
-		require.Equal(t, jobs.Interval{Every: 10 * time.Minute}, <-got, "a polled job decides what is due from the admin's interval")
+		require.Equal(t, jobkit.Interval{Every: 10 * time.Minute}, <-got, "a polled job decides what is due from the admin's interval")
 	})
 }

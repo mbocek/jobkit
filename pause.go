@@ -1,4 +1,4 @@
-package jobs
+package jobkit
 
 import (
 	"errors"
@@ -8,11 +8,11 @@ import (
 )
 
 var (
-	ErrUnknownJob     = errors.New("jobs: unknown job")
-	ErrReasonRequired = errors.New("jobs: a pause needs a reason")
-	ErrReasonTooLong  = errors.New("jobs: pause reason is too long")
-	ErrReasonInvalid  = errors.New("jobs: pause reason is not printable text")
-	ErrActorInvalid   = errors.New("jobs: who made the change is not printable text of at most 200 characters")
+	ErrUnknownJob     = errors.New("jobkit: unknown job")
+	ErrReasonRequired = errors.New("jobkit: a pause needs a reason")
+	ErrReasonTooLong  = errors.New("jobkit: pause reason is too long")
+	ErrReasonInvalid  = errors.New("jobkit: pause reason is not printable text")
+	ErrActorInvalid   = errors.New("jobkit: who made the change is not printable text of at most 200 characters")
 )
 
 const (
